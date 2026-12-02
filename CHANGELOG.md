@@ -4,13 +4,16 @@ Notable changes in each version of ford.
 
 ## [Unreleased]
 
+## [0.5.0]
+
 ### Added
 
-- Add a macOS menu bar app (`ford.app`) that saves forwarding rules and opens, closes, and inspects sessions
-  through the ford CLI. Build it with `scripts/build-macos-app.sh`.
-- Pick SSH hosts from `~/.ssh/config` in the menu bar app, group rules, and open or close all rules or one group at
-  once.
-- Publish the Mac app as `ford-vX.Y.Z-macos-arm64.dmg` with each release, alongside the command-line archives.
+- ford for Mac: a native menu bar app for macOS 26+ on Apple silicon. Save forwarding rules and switch tunnels on
+  and off from the menu bar; sessions it opens also appear in `ford list` and can be closed from either place.
+  Download `ford-v0.5.0-macos-arm64.dmg` from the release, or build it with `scripts/build-macos-app.sh`.
+- Pick SSH hosts and jump hosts from `~/.ssh/config` in the app, or type any host.
+- Group rules and open or close a whole group, or every rule, in one click. Running sessions are never restarted.
+- Releases now include the Mac app disk image alongside the command-line archives; `SHA256SUMS` covers both.
 
 ## [0.4.5]
 
