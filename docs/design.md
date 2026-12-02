@@ -1,6 +1,7 @@
 # ford Design
 
 Status: implemented through v0.4, including SOCKS forwarding, application updates, and static Linux release binaries.
+A macOS menu bar front end is described in section 14.
 Updated: 2026-11-16. The architecture uses spawn with a Rust supervisor. Historical platform checks are recorded in
 [validation.md](validation.md); they do not establish validation of later changes.
 
@@ -628,6 +629,62 @@ Malformed checksums, failed musl downloads, and validation errors must never sil
 
 Static musl releases avoid dependence on the host glibc. Linux kernel compatibility and the system OpenSSH client
 remain runtime requirements. Do not claim arbitrary old Linux versions are supported merely because linking is static.
+
+## 14. macOS Menu Bar App
+
+`macos/` contains a SwiftUI menu bar app (`FordBar`, packaged as `ford.app`) for saving and toggling forwarding
+rules. It is a front end to the CLI, not a second implementation: every action runs the `ford` executable through
+`Process` argument arrays (`open`, `list --all --json`, `close ID`, `logs ID`), never through a shell. Supervisors,
+SSH processes, state files, and control sockets are unchanged, so sessions opened in the app appear in `ford list`
+in a terminal and vice versa. The terminal CLI remains a complete, independent interface.
+
+- **Rules:** A rule holds a session name, host, optional jump host, fixed mappings, local and reverse SOCKS ports,
+  optional IPv4 bind, and optional retry limit. Rules are templates stored in
+  `~/Library/Application Support/ford/rules.json` (schema 1, mode 0600, atomic rename). They are separate from
+  `ford group` files and contain no credentials. A rules file that fails to load is never overwritten.
+- **Session link:** Opening a rule runs `ford open HOST ... --name NAME`. The rule name, which must be unique among
+  rules, identifies its session: an active session with that name, otherwise the newest completed one. If the
+  running session's configuration differs from the saved rule, the app says so instead of restarting it.
+  ford's active-name conflict check still decides whether a launch succeeds.
+- **Groups and batch actions:** A rule may carry an optional group label (1 to 64 characters, no control characters,
+  no surrounding spaces). Groups are app-only display and batch scopes; they are unrelated to `ford group` files and
+  add an optional field to rules schema 1, so older rule files still load. The menu lists groups by name with
+  ungrouped rules last, each with an active count and open-all/close-all buttons; the header has the same actions
+  for every rule. Open All refreshes `ford list`, then runs `ford open` one rule at a time for rules without an
+  active session. Running sessions are never restarted, even if their settings differ. Close All runs `ford close`
+  for each active rule session. Failures do not stop the batch: each is shown beside its rule, with a summary such
+  as "opened 2 of 3; failed: db". Successful opens remain running; a batch is not a transaction.
+- **SSH host picker:** The host and jump host fields offer aliases read from `~/.ssh/config`, following `Include`
+  (relative to `~/.ssh`, with globs and cycle protection). Wildcard, negated, and option-like patterns are skipped, and
+  `Match` blocks are ignored. `HostName`, `User`, and `Port` are shown for orientation only; ssh resolves the alias.
+  The file is read when the editor opens or on request, and is never modified. Typing any host remains possible.
+- **Validation:** The editor mirrors ford's host, jump, name, port, and bind rules for early feedback; ford validates
+  again on open. ford's stderr is shown verbatim on failure.
+- **State display:** The app polls `ford list --all --json` every 5 seconds and on demand. It shows ford's lifecycle
+  states, describing `running` as "SSH process alive; forwarding unverified". It never reports a service as ready.
+  A failed or timed-out `list` is shown as an error rather than as closed sessions.
+- **Lifecycle:** The app holds no session processes. Quitting it leaves sessions running; closing a session uses
+  `ford close`, which confirms SSH exit and reaping. A timed-out CLI call terminates only that `ford` CLI process and
+  reports the outcome as unknown. Deleting a rule does not close its session.
+- **Executable lookup:** The bundled `Contents/MacOS/ford`, then `FORD_BIN` (absolute path), then `~/.local/bin`,
+  `~/.cargo/bin`, `/opt/homebrew/bin`, and `/usr/local/bin`. Apps launched from Finder do not inherit the login
+  shell's environment: ford then finds `ssh` through the default `PATH` (normally `/usr/bin/ssh`), and a shell-only
+  `XDG_RUNTIME_DIR` or `XDG_STATE_HOME` makes the app and terminal use different state directories.
+- **Exposure:** Binds default to `127.0.0.1`; any other address must be typed explicitly, and the editor notes that
+  `0.0.0.0` exposes listeners to the network.
+
+`scripts/build-macos-app.sh` builds the release CLI and app for the host architecture and writes `Info.plist` with
+`LSUIElement` (no Dock icon). It signs ad hoc by default, or with a Developer ID identity and the hardened runtime
+when `FORD_CODESIGN_IDENTITY` is set. Releases publish `ford-vX.Y.Z-macos-arm64.dmg` alongside the CLI archives;
+see [releasing.md](releasing.md#macos-app-disk-image). The image is notarized only when signing secrets are configured;
+otherwise the release notes say so. Universal (Intel) app builds are not provided. The bundled ford is private to the
+app and is not put on PATH. It must not run `ford update` in place, because that would modify the signed bundle;
+the app is updated by installing a newer image. Requires macOS 26 or later.
+
+The interface uses the macOS 26 Liquid Glass design: glass is applied to controls (buttons, the header symbol, toolbars,
+and the system sidebar), while rule rows are quiet fill cards so glass is never stacked on the menu's own glass panel.
+Rows share fixed column metrics (status dot, text inset, trailing control width) so titles, port chips, status text,
+and switches align across rules and other sessions. A non-loopback bind is highlighted as an exposure warning.
 
 ## References
 

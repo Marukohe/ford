@@ -48,3 +48,20 @@ jobs:
         run: |
           cargo build --locked
           python3 scripts/test-ssh.py
+
+  macos-app:
+    name: macOS menu bar app
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain
+      - name: Build ford for the app integration test
+        run: cargo build --locked
+      - name: Test the app package against the built CLI
+        run: FORD_TEST_BIN="$PWD/target/debug/ford" swift test --package-path macos
+      - name: Build the app bundle
+        run: sh scripts/build-macos-app.sh

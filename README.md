@@ -11,6 +11,9 @@ by default. ford also gives you named background sessions, logs, bounded retries
 
 Only SSH needs to be reachable. Keep your app's port private; no ford installation is needed on the SSH server.
 
+**New: ford for Mac.** A native menu bar app for macOS 26+ that saves forwarding rules and turns tunnels on and off
+with one click. It uses the same engine as the CLI. [Get the Mac app](#macos-menu-bar-app).
+
 ## Highlights
 
 - **Port forwarding:** map one or several remote TCP ports to local ports of your choice.
@@ -21,10 +24,17 @@ Only SSH needs to be reachable. Keep your app's port private; no ford installati
 - **Bounded reconnection:** opt into retries with increasing delays; cancel them with `close` or Ctrl+C.
 - **Fits your SSH setup:** reuse aliases, keys, agents, and known hosts. One Rust executable, using system OpenSSH.
 - **Self-updates:** install the latest stable release with `ford update`, with checksum verification.
+- **Mac menu bar app:** save rules, pick hosts from `~/.ssh/config`, group rules, and open or close them in one click.
 
 ## Install
 
-Linux and macOS, x86_64 and ARM64. Requires OpenSSH 7.6 or newer and an SSH server that allows TCP forwarding.
+Two ways to get ford; both can be installed side by side and see the same sessions:
+
+- **Command line** (Linux and macOS, x86_64 and ARM64): the installer below.
+- **Mac app** (macOS 26+, Apple silicon): download `ford-vX.Y.Z-macos-arm64.dmg` from the
+  [latest release](https://github.com/Marukohe/ford/releases/latest); see [macOS menu bar app](#macos-menu-bar-app).
+
+Requires OpenSSH 7.6 or newer and an SSH server that allows TCP forwarding.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Marukohe/ford/main/scripts/install.sh | sh
@@ -150,6 +160,39 @@ Checks need `curl` and `lsof`; SOCKS ports remain `unverified` and should be tes
 
 If a tunnel fails, use `list --all` and `logs` to inspect it. `unreachable` means ford cannot contact its supervisor;
 closure cannot be confirmed. Reconnection requires a live supervisor and does not resume sessions after a reboot.
+
+## macOS menu bar app
+
+ford for Mac puts your tunnels in the menu bar. Save a rule once, then switch it on and off with a toggle.
+
+- Pick SSH hosts and jump hosts from `~/.ssh/config`, or type any host.
+- Group rules (for example *Work* and *Home Lab*), then open or close a whole group, or every rule, in one click.
+- Live state for each rule, port chips, SSH logs, and errors shown next to the rule that failed.
+- Sessions opened in the app appear in `ford list` in a terminal and vice versa; quitting the app leaves them running.
+
+**Install:** download `ford-vX.Y.Z-macos-arm64.dmg` from the
+[latest release](https://github.com/Marukohe/ford/releases/latest), open it, and drag **ford** into Applications.
+Requires macOS 26 or later on Apple silicon. Check the image against `SHA256SUMS` from the same release:
+
+```bash
+shasum -a 256 --check --ignore-missing SHA256SUMS
+```
+
+If the release notes say the app is not notarized, macOS blocks the first launch. Allow it once in
+**System Settings > Privacy & Security > Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/ford.app`.
+
+The app includes its own copy of the `ford` CLI for its own use; it does not add `ford` to your PATH. Install the
+command line separately with the installer above. Update the app by downloading a newer DMG; `ford update` updates
+only the command-line installation.
+
+**Build from source** with Xcode 26 or later:
+
+```bash
+sh scripts/build-macos-app.sh            # writes target/macos/ford.app, signed ad hoc
+open target/macos/ford.app
+```
+
+See [design section 14](docs/design.md#14-macos-menu-bar-app) for how the app works and its limitations.
 
 [Changelog](CHANGELOG.md) · [Releases](https://github.com/Marukohe/ford/releases) ·
 [Full behavior](docs/design.md) · [Release maintenance](docs/releasing.md)

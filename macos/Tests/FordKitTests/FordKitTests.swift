@@ -1,0 +1,348 @@
+import Foundation
+import XCTest
+
+@testable import FordKit
+
+final class RuleTests: XCTestCase {
+    func testOpenArgumentsUseExplicitOpenAndSeparateValues() {
+        let rule = Rule(
+            name: "web", host: "list", jump: "admin@bastion:2222",
+            mappings: [PortMapping(local: 3000, remote: 3000), PortMapping(local: 8080, remote: 80)],
+            socks: [1080], reverseSocks: [1081], bind: "0.0.0.0", retry: 5)
+        XCTAssertEqual(rule.openArguments, [
+            "open", "list", "3000", "8080:80", "--socks", "1080", "--reverse-socks", "1081",
+            "--name", "web", "--jump", "admin@bastion:2222", "--bind", "0.0.0.0", "--retry=5",
+        ])
+    }
+
+    func testRejectsHostsThatCouldBecomeOptions() {
+        for host in ["-oProxyCommand=x", "a b", "user@", "@host", "a@b@c", "host;rm", "", "fe80::1"] {
+            XCTAssertThrowsError(try Rule(name: "x", host: host, mappings: [.init(local: 1, remote: 1)]).validate(),
+                                 host)
+        }
+        XCTAssertNoThrow(try Rule(name: "x", host: "user@dev-box.example", mappings: [.init(local: 1, remote: 1)])
+            .validate())
+    }
+
+    func testValidatesNamesJumpBindAndPorts() {
+        let base = Rule(name: "web", host: "devbox", mappings: [.init(local: 3000, remote: 3000)])
+        XCTAssertNoThrow(try base.validate())
+
+        var rule = base
+        rule.name = "has space"
+        XCTAssertThrowsError(try rule.validate())
+        rule.name = String(repeating: "a", count: 65)
+        XCTAssertThrowsError(try rule.validate())
+
+        rule = base
+        rule.jump = "user@-bad"
+        XCTAssertThrowsError(try rule.validate())
+        rule.jump = "bastion:0"
+        XCTAssertThrowsError(try rule.validate())
+
+        rule = base
+        rule.bind = "256.0.0.1"
+        XCTAssertThrowsError(try rule.validate())
+        rule.bind = "01.2.3.4"
+        XCTAssertThrowsError(try rule.validate())
+
+        rule = base
+        rule.socks = [3000]
+        XCTAssertThrowsError(try rule.validate(), "local mapping and SOCKS share a namespace")
+        rule.socks = []
+        rule.mappings = []
+        XCTAssertThrowsError(try rule.validate(), "a rule needs at least one listener")
+        rule.reverseSocks = [1081]
+        XCTAssertNoThrow(try rule.validate())
+        rule.bind = "0.0.0.0"
+        XCTAssertThrowsError(try rule.validate(), "bind requires a local listener")
+    }
+
+    func testParsesEditorText() throws {
+        XCTAssertEqual(try RuleText.mappings("3000, 8080:80"), [.init(local: 3000, remote: 3000),
+                                                               .init(local: 8080, remote: 80)])
+        XCTAssertEqual(try RuleText.ports(" 1080 1081 "), [1080, 1081])
+        for text in ["0", "65536", "1:2:3", "a", ":80", "+80"] {
+            XCTAssertThrowsError(try RuleText.mappings(text), text)
+        }
+    }
+}
+
+final class SessionTests: XCTestCase {
+    func testDecodesListOutputAndMatchesRules() throws {
+        let json = """
+        [{"schema":1,"id":"0123456789abcdef","name":"web","host":"devbox","mappings":[{"local":8080,"remote":80}],
+          "bind":"0.0.0.0","socks":[1080],"state":"running","created_at":10,"updated_at":11,"supervisor_pid":1,
+          "ssh_pid":2,"exit_code":null,"exit_signal":null,"error":null,"cleanup_complete":false,
+          "forwarding":"unverified","target":"unverified","log_path":"/tmp/x.log"},
+         {"schema":1,"id":"ffff","name":"web","host":"devbox","mappings":[{"local":8080,"remote":80}],
+          "state":"failed","created_at":5,"updated_at":6,"supervisor_pid":null,"ssh_pid":null,"exit_code":255,
+          "exit_signal":null,"error":"ssh exited","cleanup_complete":true,"forwarding":"unverified",
+          "target":"unverified","log_path":"/tmp/y.log"}]
+        """
+        let sessions = try Session.decodeList(Data(json.utf8))
+        XCTAssertEqual(sessions.count, 2)
+        XCTAssertTrue(sessions[0].isActive)
+        XCTAssertTrue(sessions[1].isTerminal)
+        XCTAssertEqual(sessions[0].stateDetail, "running (SSH process alive; forwarding unverified)")
+
+        var rule = Rule(name: "web", host: "devbox", mappings: [.init(local: 8080, remote: 80)], socks: [1080],
+                        bind: "0.0.0.0")
+        XCTAssertEqual(rule.session(in: sessions)?.id, "0123456789abcdef", "active session wins over history")
+        XCTAssertTrue(sessions[0].matches(rule))
+        rule.bind = nil
+        XCTAssertFalse(sessions[0].matches(rule))
+        XCTAssertTrue(sessions[1].matches(Rule(name: "web", host: "devbox", mappings: [.init(local: 8080, remote: 80)],
+                                               bind: "127.0.0.1")), "default bind equals explicit loopback")
+    }
+}
+
+final class RuleStoreTests: XCTestCase {
+    func testRoundTripsWithPrivatePermissions() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = RuleStore(url: directory.appending(path: "ford/rules.json"))
+        XCTAssertEqual(try store.load(), [])
+        let rules = [Rule(name: "web", host: "devbox", mappings: [.init(local: 3000, remote: 3000)], retry: 10)]
+        try store.save(rules)
+        XCTAssertEqual(try store.load(), rules)
+        let mode = try FileManager.default.attributesOfItem(atPath: store.url.path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+    }
+}
+
+/// Exercises the process runner against a stand-in executable so no SSH or ford state is touched.
+final class FordCLITests: XCTestCase {
+    func testCollectsOutputAndExitStatus() async throws {
+        let cli = FordCLI(executable: URL(fileURLWithPath: "/bin/sh"))
+        let result = try await cli.run(["-c", "echo out; echo err >&2; exit 3"], timeout: 10)
+        XCTAssertEqual(result.status, 3)
+        XCTAssertEqual(result.stdout, "out\n")
+        XCTAssertEqual(result.failureMessage, "err")
+    }
+
+    func testTimesOutWithoutClaimingSuccess() async {
+        let cli = FordCLI(executable: URL(fileURLWithPath: "/bin/sleep"))
+        do {
+            _ = try await cli.run(["5"], timeout: 0.2)
+            XCTFail("expected timeout")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("outcome is unknown"))
+        }
+    }
+}
+
+/// End-to-end lifecycle through a real ford build and a stand-in `ssh`. Set FORD_TEST_BIN to the ford executable,
+/// for example `FORD_TEST_BIN=$PWD/../target/debug/ford swift test`. Skipped otherwise.
+final class FordIntegrationTests: XCTestCase {
+    func testOpenListCloseThroughRealFord() async throws {
+        guard let bin = ProcessInfo.processInfo.environment["FORD_TEST_BIN"] else {
+            throw XCTSkip("FORD_TEST_BIN is not set")
+        }
+        // Short root path: Unix socket paths have a small length limit.
+        let root = URL(fileURLWithPath: "/private/tmp/fordbar-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["home", "run", "state", "bin"] {
+            try FileManager.default.createDirectory(
+                at: root.appending(path: name), withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+        }
+        let ssh = root.appending(path: "bin/ssh")
+        try """
+        #!/bin/sh
+        if [ "$1" = -G ]; then printf 'hostname probe.invalid\\nforkafterauthentication no\\n'; exit 0; fi
+        printf 'fake ssh started\\n' >&2
+        exec sleep 300
+        """.write(to: ssh, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ssh.path)
+
+        let cli = FordCLI(executable: URL(fileURLWithPath: bin), environment: [
+            "HOME": root.appending(path: "home").path,
+            "XDG_RUNTIME_DIR": root.appending(path: "run").path,
+            "XDG_STATE_HOME": root.appending(path: "state").path,
+            "PATH": root.appending(path: "bin").path + ":/usr/bin:/bin",
+        ])
+        let rule = Rule(name: "web", host: "devbox", mappings: [.init(local: 47123, remote: 80)], retry: 3)
+
+        let opened = try await cli.open(rule)
+        XCTAssertTrue(opened.succeeded, opened.failureMessage)
+        var sessions = try await cli.list()
+        var session = try XCTUnwrap(rule.session(in: sessions))
+        XCTAssertTrue(session.isActive)
+        XCTAssertTrue(session.matches(rule))
+
+        let duplicate = try await cli.open(rule)
+        XCTAssertFalse(duplicate.succeeded, "ford rejects an active name conflict")
+
+        let logs = try await cli.logs(id: session.id)
+        XCTAssertTrue(logs.stdout.contains("fake ssh started"), logs.stdout)
+
+        let closed = try await cli.close(id: session.id)
+        XCTAssertTrue(closed.succeeded, closed.failureMessage)
+        sessions = try await cli.list()
+        session = try XCTUnwrap(rule.session(in: sessions))
+        XCTAssertEqual(session.state, "closed")
+        XCTAssertTrue(session.isTerminal)
+    }
+}
+
+final class SSHConfigTests: XCTestCase {
+    private var home: URL!
+
+    override func setUpWithError() throws {
+        home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: home.appending(path: ".ssh/conf.d"), withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: home)
+    }
+
+    private func write(_ path: String, _ text: String) throws {
+        try text.write(to: home.appending(path: path), atomically: true, encoding: .utf8)
+    }
+
+    private func hosts() throws -> [SSHHost] {
+        try SSHConfig.hosts(in: SSHConfig.userConfig(home: home), home: home)
+    }
+
+    func testListsConcreteAliasesWithDetails() throws {
+        try write(".ssh/config", """
+        # personal hosts
+        Host devbox dev
+            HostName 10.0.0.5
+            User deploy
+            Port 2222
+            HostName ignored.example
+
+        host=web-1
+          hostname = web1.example.com
+
+        Host *.internal !bastion ?x *
+            User nobody
+        Host -oProxyCommand=evil "quoted"
+        Match host foo
+            User matched
+        Host bastion
+        """)
+        let found = try hosts()
+        XCTAssertEqual(found.map(\.alias), ["devbox", "dev", "web-1", "quoted", "bastion"])
+        XCTAssertEqual(found[0].detail, "deploy@10.0.0.5:2222", "first value wins, as in ssh")
+        XCTAssertEqual(found[2].detail, "web1.example.com")
+        XCTAssertNil(found[4].detail, "Match settings do not leak into the next Host")
+    }
+
+    func testFollowsIncludesRelativeToSSHDirectoryOnce() throws {
+        try write(".ssh/config", """
+        Include conf.d/*.conf
+        Include ~/.ssh/config
+        Host main
+        Host shared
+          User first
+        """)
+        try write(".ssh/conf.d/a.conf", "Host alpha\n  HostName a.example\nHost shared\n  User from-include\n")
+        try write(".ssh/conf.d/b.conf", "Include ../config\nHost beta\n")
+        let found = try hosts()
+        XCTAssertEqual(found.map(\.alias), ["alpha", "shared", "beta", "main"])
+        XCTAssertEqual(found[1].user, "from-include", "the earlier definition is kept")
+    }
+
+    func testMissingConfigIsEmpty() throws {
+        XCTAssertEqual(try hosts(), [])
+    }
+}
+
+final class FordBatchIntegrationTests: XCTestCase {
+    /// Opens a group through real ford, then closes its active sessions. Requires FORD_TEST_BIN like the test above.
+    func testGroupOpenAndCloseThroughRealFord() async throws {
+        guard let bin = ProcessInfo.processInfo.environment["FORD_TEST_BIN"] else {
+            throw XCTSkip("FORD_TEST_BIN is not set")
+        }
+        let root = URL(fileURLWithPath: "/private/tmp/fordbat-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["home", "run", "state", "bin"] {
+            try FileManager.default.createDirectory(
+                at: root.appending(path: name), withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+        }
+        let ssh = root.appending(path: "bin/ssh")
+        try """
+        #!/bin/sh
+        if [ "$1" = -G ]; then printf 'hostname probe.invalid\\nforkafterauthentication no\\n'; exit 0; fi
+        exec sleep 300
+        """.write(to: ssh, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ssh.path)
+        let cli = FordCLI(executable: URL(fileURLWithPath: bin), environment: [
+            "HOME": root.appending(path: "home").path,
+            "XDG_RUNTIME_DIR": root.appending(path: "run").path,
+            "XDG_STATE_HOME": root.appending(path: "state").path,
+            "PATH": root.appending(path: "bin").path + ":/usr/bin:/bin",
+        ])
+        let rules = [
+            Rule(name: "g1", host: "devbox", mappings: [.init(local: 47131, remote: 1)], group: "work"),
+            Rule(name: "g2", host: "devbox", mappings: [.init(local: 47132, remote: 2)], group: "work"),
+        ]
+
+        var sessions = try await cli.list()
+        for rule in Rule.needingOpen(rules, sessions: sessions) {
+            let result = try await cli.open(rule)
+            XCTAssertTrue(result.succeeded, result.failureMessage)
+        }
+        sessions = try await cli.list()
+        XCTAssertEqual(Rule.needingOpen(rules, sessions: sessions).count, 0, "a second Open All has nothing to do")
+        let active = Rule.activeSessions(of: rules, in: sessions)
+        XCTAssertEqual(active.count, 2)
+
+        for session in active {
+            let result = try await cli.close(id: session.id)
+            XCTAssertTrue(result.succeeded, result.failureMessage)
+        }
+        sessions = try await cli.list()
+        XCTAssertEqual(Rule.activeSessions(of: rules, in: sessions).count, 0)
+    }
+}
+
+final class RuleGroupTests: XCTestCase {
+    private func rule(_ name: String, _ group: String?, port: UInt16) -> Rule {
+        Rule(name: name, host: "devbox", mappings: [.init(local: port, remote: port)], group: group)
+    }
+
+    func testGroupsSortByNameWithUngroupedLast() {
+        let rules = [rule("a", nil, port: 1), rule("b", "work", port: 2), rule("c", "Alpha", port: 3),
+                     rule("d", "work", port: 4), rule("e", nil, port: 5)]
+        let groups = RuleGroup.grouping(rules)
+        XCTAssertEqual(groups.map(\.name), ["Alpha", "work", nil])
+        XCTAssertEqual(groups[1].rules.map(\.name), ["b", "d"], "saved order is kept within a group")
+        XCTAssertEqual(groups[2].rules.map(\.name), ["a", "e"])
+        XCTAssertEqual(RuleGroup.grouping([]).count, 0)
+    }
+
+    func testBatchSelectionSkipsActiveSessionsAndTargetsOnlyActiveOnes() throws {
+        let json = """
+        [{"id":"1","name":"a","host":"devbox","mappings":[{"local":1,"remote":1}],"state":"running","created_at":1,
+          "cleanup_complete":false,"forwarding":"unverified","target":"unverified"},
+         {"id":"2","name":"b","host":"other","mappings":[{"local":9,"remote":9}],"state":"retrying","created_at":1,
+          "cleanup_complete":false,"forwarding":"unverified","target":"unverified"},
+         {"id":"3","name":"c","host":"devbox","mappings":[{"local":3,"remote":3}],"state":"failed","created_at":1,
+          "cleanup_complete":true,"forwarding":"unverified","target":"unverified"}]
+        """
+        let sessions = try Session.decodeList(Data(json.utf8))
+        let rules = [rule("a", "g", port: 1), rule("b", "g", port: 2), rule("c", "g", port: 3), rule("d", "g", port: 4)]
+        XCTAssertEqual(Rule.needingOpen(rules, sessions: sessions).map(\.name), ["c", "d"],
+                       "active sessions, even with different settings, are not reopened")
+        XCTAssertEqual(Rule.activeSessions(of: rules, in: sessions).map(\.id), ["1", "2"])
+    }
+
+    func testGroupValidationAndBackwardCompatibleDecoding() throws {
+        var r = rule("web", "Work VPN", port: 3000)
+        XCTAssertNoThrow(try r.validate())
+        for group in ["", " padded", String(repeating: "x", count: 65), "tab\there"] {
+            r.group = group
+            XCTAssertThrowsError(try r.validate(), group)
+        }
+        let old = #"{"id":"7C3B1C3E-4F44-4B7E-9D1F-0B7B2B5B6E11","name":"web","host":"devbox","#
+            + #""mappings":[{"local":3000,"remote":3000}],"socks":[],"reverseSocks":[]}"#
+        let decoded = try JSONDecoder().decode(Rule.self, from: Data(old.utf8))
+        XCTAssertNil(decoded.group, "rules saved before groups still load")
+    }
+}
