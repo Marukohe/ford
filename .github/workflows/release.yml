@@ -88,8 +88,81 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  macos-app:
+    needs: [version, checks]
+    name: Build (macOS app)
+    runs-on: macos-26
+    timeout-minutes: 45
+    outputs:
+      notarized: ${{ steps.notarize.outputs.notarized }}
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+      # Optional. Without these secrets the app is signed ad hoc and the release notes say it is not notarized.
+      DEVELOPER_ID_P12: ${{ secrets.MACOS_DEVELOPER_ID_P12 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup show active-toolchain
+      - name: Import the Developer ID certificate
+        if: env.DEVELOPER_ID_P12 != ''
+        env:
+          P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password=$(uuidgen)
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          printf '%s' "$DEVELOPER_ID_P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/developer-id.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+      - name: Build and package the app
+        env:
+          SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+        run: |
+          if [ -n "$DEVELOPER_ID_P12" ]; then
+            test -n "$SIGNING_IDENTITY" || { echo "MACOS_SIGNING_IDENTITY is required with a certificate" >&2; exit 1; }
+            export FORD_CODESIGN_IDENTITY="$SIGNING_IDENTITY"
+            set -- --sign "$SIGNING_IDENTITY"
+          fi
+          sh scripts/build-macos-app.sh
+          python3 scripts/release.py app-dmg "$RELEASE_TAG" --app target/macos/ford.app --output target/dist "$@"
+      - name: Notarize and staple the disk image
+        id: notarize
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          image="target/dist/ford-$RELEASE_TAG-macos-arm64.dmg"
+          if [ -z "$DEVELOPER_ID_P12" ]; then
+            echo "notarized=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$APPLE_ID" ] || [ -z "$APPLE_TEAM_ID" ] || [ -z "$APPLE_APP_PASSWORD" ]; then
+            echo "APPLE_ID, APPLE_TEAM_ID, and APPLE_APP_PASSWORD are required for notarization" >&2
+            exit 1
+          fi
+          xcrun notarytool submit "$image" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" --wait --output-format json > "$RUNNER_TEMP/notary.json"
+          python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); print(r); sys.exit(r.get("status") != "Accepted")' \
+            "$RUNNER_TEMP/notary.json"
+          xcrun stapler staple "$image"
+          xcrun stapler validate "$image"
+          spctl --assess --type open --context context:primary-signature -vv "$image"
+          echo "notarized=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-macos-app
+          path: target/dist/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
-    needs: [version, build]
+    needs: [version, build, macos-app]
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
@@ -121,6 +194,17 @@ jobs:
         run: |
           python3 scripts/release.py checksums "$RELEASE_TAG" --directory target/dist
           python3 scripts/release.py notes "$RELEASE_TAG" --output target/release-notes.md
+      - name: Describe an unnotarized macOS app
+        if: needs.macos-app.outputs.notarized != 'true'
+        run: |
+          cat >> target/release-notes.md <<'NOTE'
+
+          ### macOS app download
+
+          This release's `ford-*-macos-arm64.dmg` is signed ad hoc and not notarized by Apple. After copying ford to
+          Applications, open it once from System Settings > Privacy & Security > Open Anyway, or run
+          `xattr -dr com.apple.quarantine /Applications/ford.app`. Verify the image with `SHA256SUMS` first.
+          NOTE
       - name: Publish the release and all assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -130,5 +214,5 @@ jobs:
         run: |
           options=()
           if [[ "$PRERELEASE" == true ]]; then options+=(--prerelease --latest=false); fi
-          gh release create "$RELEASE_TAG" target/dist/*.tar.gz target/dist/SHA256SUMS \
+          gh release create "$RELEASE_TAG" target/dist/*.tar.gz target/dist/*.dmg target/dist/SHA256SUMS \
             --verify-tag --title "ford $RELEASE_TAG" --notes-file target/release-notes.md "${options[@]}"

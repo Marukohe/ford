@@ -80,17 +80,21 @@ Do not move an existing published tag to a different commit; prepare a new versi
 
 ## Release Assets
 
-Each release has six archives plus SHA256SUMS:
+Each release has six CLI archives, the macOS app disk image, and SHA256SUMS:
 
 ```text
-ford-v0.4.5-x86_64-unknown-linux-gnu.tar.gz
-ford-v0.4.5-aarch64-unknown-linux-gnu.tar.gz
-ford-v0.4.5-x86_64-unknown-linux-musl.tar.gz
-ford-v0.4.5-aarch64-unknown-linux-musl.tar.gz
-ford-v0.4.5-x86_64-apple-darwin.tar.gz
-ford-v0.4.5-aarch64-apple-darwin.tar.gz
+ford-v0.5.0-x86_64-unknown-linux-gnu.tar.gz
+ford-v0.5.0-aarch64-unknown-linux-gnu.tar.gz
+ford-v0.5.0-x86_64-unknown-linux-musl.tar.gz
+ford-v0.5.0-aarch64-unknown-linux-musl.tar.gz
+ford-v0.5.0-x86_64-apple-darwin.tar.gz
+ford-v0.5.0-aarch64-apple-darwin.tar.gz
+ford-v0.5.0-macos-arm64.dmg
 SHA256SUMS
 ```
+
+The installer and `ford update` select only `.tar.gz` CLI archives, so the disk image line in SHA256SUMS does not
+affect them.
 
 Every archive contains `ford`, README.md, CHANGELOG.md, and the linked documentation under `docs/`. The executable is
 built and smoke-tested on a runner of the matching architecture. Linux musl builds use Rust's bundled linker and
@@ -99,8 +103,9 @@ suite and isolated SSH checks. GNU archives still use system glibc: x86_64 build
 Ubuntu 24.04. macOS builds use macOS 15 runners. System OpenSSH remains a runtime requirement.
 
 Artifacts, downloaded tools, package previews, and generated notes stay under `target/`, outside Git history.
-The publishing job requires all six exact archive names before writing the checksum manifest, so incomplete or mixed
-versions fail before release creation. An existing GitHub Release is not overwritten by a rerun.
+The publishing job requires all six exact archive names and the disk image before writing the checksum manifest,
+so incomplete or mixed versions fail before release creation. An existing GitHub Release is not overwritten by a
+rerun.
 
 Users can verify an individual downloaded archive using its line in SHA256SUMS, then extract it:
 
@@ -113,6 +118,44 @@ shasum -a 256 --check SHA256SUMS
 
 tar -xzf ford-v0.4.5-x86_64-unknown-linux-gnu.tar.gz
 ./ford --version
+```
+
+## macOS App Disk Image
+
+The release workflow's `macos-app` job runs on a `macos-26` runner. It builds `ford.app` with
+`scripts/build-macos-app.sh`, which bundles a release build of the CLI. Then
+`scripts/release.py app-dmg` checks the bundle before creating the disk image: the Info.plist version must match
+the tag, the bundled CLI must report the same version, both executables must be arm64 only, and the signature must
+verify. The image contains `ford.app` and an Applications shortcut, and passes `hdiutil verify`.
+
+The app requires macOS 26, so the image targets Apple silicon only. Intel Macs can use the
+`x86_64-apple-darwin` CLI archive.
+
+### Signing and notarization
+
+Without signing secrets, the app is signed ad hoc. The workflow still publishes the image and appends a release note
+explaining how to allow the first launch, because Gatekeeper rejects unnotarized downloads. For a notarized image,
+an Apple Developer Program membership is required. Add these repository secrets
+(Settings > Secrets and variables > Actions):
+
+- `MACOS_DEVELOPER_ID_P12`: base64 of a "Developer ID Application" certificate and private key exported as `.p12`
+  (`base64 -i developer-id.p12 | pbcopy`).
+- `MACOS_DEVELOPER_ID_P12_PASSWORD`: the export password of that `.p12`.
+- `MACOS_SIGNING_IDENTITY`: the identity name, such as `Developer ID Application: Name (TEAMID)`.
+- `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_PASSWORD`: an Apple ID, its team ID, and an app-specific password for
+  `notarytool`.
+
+With the certificate present, the job imports it into a temporary keychain. It signs the CLI and app with the hardened
+runtime and a secure timestamp, then signs the image. The image is submitted to Apple's notary service and stapled,
+and the job checks it with `spctl`. Missing notarization secrets, a rejected submission, or a failed check stop the
+release; a signed but unnotarized image is never published as if it were notarized.
+
+Preview the image locally without signing (the tag must match Cargo.toml):
+
+```bash
+sh scripts/build-macos-app.sh
+python3 scripts/release.py app-dmg v0.5.0 --output target/dist
+hdiutil attach -readonly -nobrowse target/dist/ford-v0.5.0-macos-arm64.dmg
 ```
 
 ## Future Release Notes

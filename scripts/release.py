@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import subprocess
 import tarfile
@@ -55,6 +56,56 @@ def archive_name(tag, target):
     if target not in TARGETS:
         raise ValueError(f"unsupported release target: {target}")
     return f"ford-{tag}-{target}.tar.gz"
+
+
+def app_dmg_name(tag):
+    """The macOS menu bar app disk image; it bundles the CLI and is built for Apple silicon."""
+    return f"ford-{tag}-macos-arm64.dmg"
+
+
+def check_app_info(info, version):
+    """Rejects an app bundle whose Info.plist does not describe this release."""
+    for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+        if info.get(key) != version:
+            raise ValueError(f"app {key} is {info.get(key)!r}, expected {version!r}")
+    if info.get("CFBundleExecutable") != "FordBar" or info.get("LSUIElement") is not True:
+        raise ValueError("app Info.plist must launch FordBar as a menu bar (LSUIElement) app")
+
+
+def package_app(tag, version, app, output, identity=None):
+    """Verifies a built ford.app and wraps it in a compressed disk image with an Applications shortcut."""
+    with (app / "Contents/Info.plist").open("rb") as source:
+        check_app_info(plistlib.load(source), version)
+    executables = [app / "Contents/MacOS/FordBar", app / "Contents/MacOS/ford"]
+    for executable in executables:
+        archs = subprocess.run(["lipo", "-archs", str(executable)], check=True, capture_output=True,
+                               text=True).stdout.split()
+        if archs != ["arm64"]:
+            raise ValueError(f"{executable.name} must be built for arm64 only, found {archs}")
+    actual = subprocess.run([str(executables[1]), "--version"], check=True, capture_output=True,
+                            text=True).stdout.strip()
+    if actual != f"ford {version}":
+        raise ValueError(f"bundled CLI version mismatch: {actual!r}")
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
+    output.mkdir(parents=True, exist_ok=True)
+    destination = output / app_dmg_name(tag)
+    with tempfile.TemporaryDirectory(dir=output) as temp:
+        staging = Path(temp) / "staging"
+        staging.mkdir(mode=0o755)
+        staging.chmod(0o755)
+        subprocess.run(["ditto", str(app), str(staging / "ford.app")], check=True)
+        # Normalize modes so the image does not inherit the builder's umask; modes are not part of the signature.
+        subprocess.run(["chmod", "-R", "u+rwX,go+rX,go-w", str(staging / "ford.app")], check=True)
+        (staging / "Applications").symlink_to("/Applications")
+        image = Path(temp) / destination.name
+        subprocess.run(["hdiutil", "create", "-quiet", "-volname", f"ford {version}", "-srcfolder", str(staging),
+                        "-fs", "HFS+", "-format", "UDZO", "-imagekey", "zlib-level=9", str(image)], check=True)
+        if identity:
+            subprocess.run(["codesign", "--force", "--timestamp", "--sign", identity, str(image)], check=True)
+        subprocess.run(["hdiutil", "verify", "-quiet", str(image)], check=True)
+        image.chmod(0o644)
+        os.replace(image, destination)
+    return destination
 
 
 def native_target(host, target):
@@ -107,8 +158,10 @@ def package(tag, version, target, output):
         temp_path.unlink(missing_ok=True)
 
 
-def checksums(tag, directory, targets=TARGETS):
+def checksums(tag, directory, targets=TARGETS, app=True):
     expected = {archive_name(tag, target) for target in targets}
+    if app:
+        expected.add(app_dmg_name(tag))
     found = {path.name for path in directory.iterdir() if path.name != "SHA256SUMS"}
     if found != expected:
         raise ValueError(
@@ -136,6 +189,11 @@ def main():
     package_parser.add_argument("tag")
     package_parser.add_argument("target", choices=TARGETS)
     package_parser.add_argument("--output", type=Path, default=ROOT / "target/dist")
+    app_parser = commands.add_parser("app-dmg", help="package a built ford.app as a disk image")
+    app_parser.add_argument("tag")
+    app_parser.add_argument("--app", type=Path, default=ROOT / "target/macos/ford.app")
+    app_parser.add_argument("--output", type=Path, default=ROOT / "target/dist")
+    app_parser.add_argument("--sign", metavar="IDENTITY", help="Developer ID identity for signing the disk image")
     notes_parser = commands.add_parser("notes")
     notes_parser.add_argument("tag")
     notes_parser.add_argument("--output", type=Path, required=True)
@@ -145,6 +203,7 @@ def main():
     sums_parser.add_argument(
         "--target", action="append", choices=TARGETS, help="limit local checks to specified targets"
     )
+    sums_parser.add_argument("--app", action="store_true", help="with --target, also require the macOS app image")
     args = parser.parse_args()
     version = cargo_version()
     info = check_version(args.tag, version)
@@ -156,7 +215,9 @@ def main():
     elif args.command == "package":
         print(package(args.tag, version, args.target, args.output))
     elif args.command == "checksums":
-        print(checksums(args.tag, args.directory, args.target or TARGETS))
+        print(checksums(args.tag, args.directory, args.target or TARGETS, app=args.app or not args.target))
+    elif args.command == "app-dmg":
+        print(package_app(args.tag, version, args.app, args.output, args.sign))
     elif args.command == "notes":
         notes = changelog_notes((ROOT / "CHANGELOG.md").read_text(), version)
         if notes is None:

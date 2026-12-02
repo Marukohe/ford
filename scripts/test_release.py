@@ -5,7 +5,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from release import TARGETS, archive_name, changelog_notes, check_version, checksums, native_target
+from release import (
+    TARGETS, app_dmg_name, archive_name, changelog_notes, check_app_info, check_version, checksums, native_target,
+)
 
 
 class ReleaseTests(unittest.TestCase):
@@ -41,11 +43,14 @@ class ReleaseTests(unittest.TestCase):
             directory = Path(temp)
             for target in TARGETS:
                 (directory / archive_name("v0.1.0", target)).write_bytes(target.encode())
+            with self.assertRaises(ValueError, msg="the macOS app image is part of the full set"):
+                checksums("v0.1.0", directory)
+            (directory / app_dmg_name("v0.1.0")).write_bytes(b"disk image")
             manifest = checksums("v0.1.0", directory)
             for line in manifest.read_text().splitlines():
                 digest, filename = line.split("  ")
                 self.assertEqual(digest, hashlib.sha256((directory / filename).read_bytes()).hexdigest())
-            self.assertEqual(len(manifest.read_text().splitlines()), len(TARGETS))
+            self.assertEqual(len(manifest.read_text().splitlines()), len(TARGETS) + 1)
             (directory / archive_name("v0.1.0", TARGETS[0])).unlink()
             with self.assertRaises(ValueError):
                 checksums("v0.1.0", directory)
@@ -58,9 +63,20 @@ class ReleaseTests(unittest.TestCase):
             directory = Path(temp)
             target = TARGETS[0]
             (directory / archive_name("v0.1.0", target)).write_bytes(b"native archive")
-            self.assertTrue(checksums("v0.1.0", directory, [target]).is_file())
+            self.assertTrue(checksums("v0.1.0", directory, [target], app=False).is_file())
         with self.assertRaises(ValueError):
             archive_name("v0.1.0", "made-up-target")
+
+    def test_app_image_name_and_bundle_metadata(self):
+        self.assertEqual(app_dmg_name("v0.5.0"), "ford-v0.5.0-macos-arm64.dmg")
+        self.assertNotRegex(app_dmg_name("v0.5.0"), r"\.tar\.gz$", "the installer only matches CLI archives")
+        info = {"CFBundleShortVersionString": "0.5.0", "CFBundleVersion": "0.5.0",
+                "CFBundleExecutable": "FordBar", "LSUIElement": True}
+        check_app_info(info, "0.5.0")
+        for change in [{"CFBundleShortVersionString": "0.4.9"}, {"CFBundleVersion": "0.4.9"},
+                       {"LSUIElement": False}, {"CFBundleExecutable": "Other"}]:
+            with self.assertRaises(ValueError):
+                check_app_info({**info, **change}, "0.5.0")
 
 
 if __name__ == "__main__":
