@@ -4,6 +4,8 @@ Notable changes in each version of ford.
 
 ## [Unreleased]
 
+## [0.5.1]
+
 ### Added
 
 - Give the Mac app its own icon: a Liquid Glass design of a port crossing the water, for ford and forward.
