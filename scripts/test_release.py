@@ -71,10 +71,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(app_dmg_name("v0.5.0"), "ford-v0.5.0-macos-arm64.dmg")
         self.assertNotRegex(app_dmg_name("v0.5.0"), r"\.tar\.gz$", "the installer only matches CLI archives")
         info = {"CFBundleShortVersionString": "0.5.0", "CFBundleVersion": "0.5.0",
-                "CFBundleExecutable": "FordBar", "LSUIElement": True}
+                "CFBundleExecutable": "FordBar", "LSUIElement": True,
+                "CFBundleIconName": "AppIcon", "CFBundleIconFile": "AppIcon"}
         check_app_info(info, "0.5.0")
         for change in [{"CFBundleShortVersionString": "0.4.9"}, {"CFBundleVersion": "0.4.9"},
-                       {"LSUIElement": False}, {"CFBundleExecutable": "Other"}]:
+                       {"LSUIElement": False}, {"CFBundleExecutable": "Other"}, {"CFBundleIconName": None}]:
             with self.assertRaises(ValueError):
                 check_app_info({**info, **change}, "0.5.0")
 

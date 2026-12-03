@@ -681,12 +681,16 @@ in a terminal and vice versa. The terminal CLI remains a complete, independent i
   `0.0.0.0` exposes listeners to the network.
 
 `scripts/build-macos-app.sh` builds the release CLI and app for the host architecture and writes `Info.plist` with
-`LSUIElement` (no Dock icon). It signs ad hoc by default, or with a Developer ID identity and the hardened runtime
-when `FORD_CODESIGN_IDENTITY` is set. Releases publish `ford-vX.Y.Z-macos-arm64.dmg` alongside the CLI archives;
-see [releasing.md](releasing.md#macos-app-disk-image). The image is notarized only when signing secrets are configured;
-otherwise the release notes say so. Universal (Intel) app builds are not provided. The bundled ford is private to the
-app and is not put on PATH. It must not run `ford update` in place, because that would modify the signed bundle;
-the app is updated by installing a newer image. Requires macOS 26 or later.
+`LSUIElement` (no Dock icon). The app icon is an Icon Composer document, `macos/AppIcon.icon`: a brand-blue gradient
+fill, a translucent water layer, and a glass "crossing" layer (a local port on the near bank and an arc that lands as an
+arrow on the far bank, for ford/forward). `actool` compiles it into `Assets.car` for the layered Liquid Glass icon and
+`AppIcon.icns` as the flat fallback; the release packager requires both. It signs ad hoc by default, or with a Developer
+ID identity and the hardened runtime when `FORD_CODESIGN_IDENTITY` is set. Releases publish
+`ford-vX.Y.Z-macos-arm64.dmg` alongside the CLI archives; see [releasing.md](releasing.md#macos-app-disk-image). The
+image is notarized only when signing secrets are configured; otherwise the release notes say so. Universal (Intel) app
+builds are not provided. The bundled ford is private to the app and is not put on PATH. It must not run `ford update` in
+place, because that would modify the signed bundle; the app is updated by installing a newer image. Requires macOS 26 or
+later.
 
 The interface uses the macOS 26 Liquid Glass design: glass is applied to controls (buttons, the header symbol, toolbars,
 and the system sidebar), while rule rows are quiet fill cards so glass is never stacked on the menu's own glass panel.

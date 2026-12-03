@@ -16,9 +16,16 @@ bin=$(swift build -c release --package-path "$root/macos" --show-bin-path)
 
 app=$output/ford.app
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/FordBar" "$app/Contents/MacOS/FordBar"
 cp "$root/target/release/ford" "$app/Contents/MacOS/ford"
+# Compile the Icon Composer icon: Assets.car carries the layered Liquid Glass icon, AppIcon.icns the flat fallback.
+xcrun actool "$root/macos/AppIcon.icon" --compile "$app/Contents/Resources" --platform macosx \
+    --minimum-deployment-target 26.0 --app-icon AppIcon --target-device mac \
+    --output-partial-info-plist "$output/AppIcon.partial.plist" > /dev/null
+rm -f "$output/AppIcon.partial.plist"
+[ -f "$app/Contents/Resources/Assets.car" ] && [ -f "$app/Contents/Resources/AppIcon.icns" ] ||
+    { echo "actool did not produce the app icon" >&2; exit 1; }
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -27,6 +34,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleDisplayName</key><string>ford</string>
   <key>CFBundleExecutable</key><string>FordBar</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundleIdentifier</key><string>dev.ford.menubar</string>
   <key>CFBundleName</key><string>ford</string>
   <key>CFBundlePackageType</key><string>APPL</string>

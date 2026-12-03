@@ -70,12 +70,17 @@ def check_app_info(info, version):
             raise ValueError(f"app {key} is {info.get(key)!r}, expected {version!r}")
     if info.get("CFBundleExecutable") != "FordBar" or info.get("LSUIElement") is not True:
         raise ValueError("app Info.plist must launch FordBar as a menu bar (LSUIElement) app")
+    if info.get("CFBundleIconName") != "AppIcon" or info.get("CFBundleIconFile") != "AppIcon":
+        raise ValueError("app Info.plist must name the compiled AppIcon")
 
 
 def package_app(tag, version, app, output, identity=None):
     """Verifies a built ford.app and wraps it in a compressed disk image with an Applications shortcut."""
     with (app / "Contents/Info.plist").open("rb") as source:
         check_app_info(plistlib.load(source), version)
+    for resource in ("Assets.car", "AppIcon.icns"):
+        if not (app / "Contents/Resources" / resource).is_file():
+            raise ValueError(f"app bundle is missing its icon resource {resource}")
     executables = [app / "Contents/MacOS/FordBar", app / "Contents/MacOS/ford"]
     for executable in executables:
         archs = subprocess.run(["lipo", "-archs", str(executable)], check=True, capture_output=True,

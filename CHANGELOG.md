@@ -4,6 +4,10 @@ Notable changes in each version of ford.
 
 ## [Unreleased]
 
+### Added
+
+- Give the Mac app its own icon: a Liquid Glass design of a port crossing the water, for ford and forward.
+
 ### Fixed
 
 - The Mac app can now use SSH agents that your shell sets up, such as Secretive or 1Password. Apps opened from Finder

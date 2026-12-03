@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- A local port on the near bank; the tunnel arcs over the water and lands on the far bank. -->
+  <path d="M 252 604 C 318 260, 700 250, 755 525" fill="none" stroke="#ffffff" stroke-width="76"
+    stroke-linecap="round"/>
+  <polygon points="833,509 779,643 677,541" fill="#ffffff" stroke="#ffffff" stroke-width="28"
+    stroke-linejoin="round"/>
+  <circle cx="252" cy="604" r="72" fill="#ffffff"/>
+</svg>
