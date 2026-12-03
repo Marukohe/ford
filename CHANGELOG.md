@@ -4,6 +4,8 @@ Notable changes in each version of ford.
 
 ## [Unreleased]
 
+## [0.5.2]
+
 ### Added
 
 - Update the Mac app in place. It checks for a new release daily, or on demand from the menu, then downloads,
