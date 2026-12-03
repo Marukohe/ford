@@ -4,6 +4,12 @@ Notable changes in each version of ford.
 
 ## [Unreleased]
 
+### Changed
+
+- Ask for access instead of failing when ssh needs a key inside another app's container, such as a Secretive public
+  key named by `IdentityFile`. The Mac app checks before opening the rule and shows a request with Allow Access, which
+  opens Full Disk Access, and Try Again.
+
 ## [0.5.2]
 
 ### Added

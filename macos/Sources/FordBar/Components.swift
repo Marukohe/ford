@@ -199,3 +199,85 @@ struct Banner: View {
         .background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
     }
 }
+
+/// Asks for the access macOS refuses when ssh needs a file inside another app's container. macOS shows no dialog for
+/// this to an app without a registered developer signature, so the card leads the user to Full Disk Access.
+struct AccessCard: View {
+    let model: AppModel
+    let issue: AppModel.AccessIssue
+    /// The menu shows a short form; the rule editor adds the alternative that needs no permission.
+    var detailed = false
+    @State private var copied = false
+
+    var body: some View {
+        if detailed {
+            // The rule editor's form section already draws the card background.
+            content.padding(.vertical, 4)
+        } else {
+            content.padding(12).frame(maxWidth: .infinity, alignment: .leading).card()
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Label("Allow ford to read \(issue.owner) data", systemImage: "lock.shield.fill")
+                    .font(.callout.weight(.semibold))
+                Spacer()
+                Button { model.dismissAccessIssue() } label: {
+                    Image(systemName: "xmark").font(.caption2.weight(.bold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Dismiss")
+            }
+            Text("ssh for “\(issue.ruleName)” uses \(fileList), which macOS keeps private to \(issue.owner). "
+                + "Turn on ford in Full Disk Access: drag ford into the list or click +, then Try Again.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if issue.stillBlocked {
+                Label("Still blocked. Check that ford is switched on in Full Disk Access.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
+            HStack {
+                Button("Allow Access…", action: openSettings).buttonStyle(.glassProminent)
+                Button("Try Again") { Task { await model.retryAccess() } }.buttonStyle(.glass)
+            }
+            .controlSize(.small)
+            if detailed {
+                Divider()
+                Text("Without this permission: copy the public key into ~/.ssh in Terminal, then point "
+                    + "IdentityFile in ~/.ssh/config at the copy. Because this build of ford is not signed by a "
+                    + "registered developer, macOS may ask for the permission again after an update.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(copied ? "Copied" : "Copy Terminal Command") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(
+                        issue.files.map(ContainerAccess.copyCommand(for:)).joined(separator: "\n"), forType: .string)
+                    copied = true
+                }
+                .buttonStyle(.glass)
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private var fileList: String {
+        issue.files.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ")
+    }
+
+    /// Opens Full Disk Access and shows ford in Finder, ready to drag into the list.
+    private func openSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+            NSWorkspace.shared.open(url)
+        }
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+        }
+    }
+}

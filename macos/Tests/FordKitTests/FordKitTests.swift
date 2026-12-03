@@ -637,3 +637,54 @@ final class AppUpdateIntegrationTests: XCTestCase {
         return result.stdout
     }
 }
+
+final class ContainerAccessTests: XCTestCase {
+    func testFindsContainerIdentitiesInRealSSHOutput() async throws {
+        let root = URL(fileURLWithPath: "/private/tmp/fordca-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let config = root.appending(path: "config")
+        try """
+            Host personal
+              HostName 192.0.2.10
+              IdentitiesOnly yes
+              IdentityFile ~/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/PublicKeys/ab.pub
+              IdentityFile "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/work.pub"
+              IdentityFile %d/.ssh/id_ed25519
+              CertificateFile %d/Library/Containers/com.example.Vault/Data/cert.pub
+            """.write(to: config, atomically: true, encoding: .utf8)
+        let result = try await Subprocess.run(
+            URL(fileURLWithPath: "/usr/bin/ssh"), ["-G", "-F", config.path, "--", "personal"], timeout: 10)
+        XCTAssertTrue(result.succeeded, result.stderr)
+
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let files = ContainerAccess.protectedFiles(sshConfig: result.stdout, home: home)
+        XCTAssertEqual(files, [
+            home.appending(path: "Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/PublicKeys/ab.pub").path,
+            home.appending(path: "Library/Group Containers/2BUA8C4S2C.com.1password/t/work.pub").path,
+            home.appending(path: "Library/Containers/com.example.Vault/Data/cert.pub").path,
+        ], "keys in ~/.ssh are not container files")
+        XCTAssertEqual(files.map { ContainerAccess.owner(of: $0, home: home) }, ["Secretive", "1Password",
+                                                                                   "com.example.Vault"])
+        XCTAssertNil(ContainerAccess.owner(of: home.appending(path: ".ssh/id_ed25519").path, home: home))
+    }
+
+    func testJumpHostArgumentsAndCopyCommand() {
+        XCTAssertEqual(ContainerAccess.sshConfigArguments(host: "devbox"), ["-G", "--", "devbox"])
+        XCTAssertEqual(ContainerAccess.sshConfigArguments(host: "me@bastion:2222", isJump: true),
+                       ["-G", "-p", "2222", "--", "me@bastion"])
+        XCTAssertEqual(ContainerAccess.copyCommand(for: "/a/it's.pub"), #"cp '/a/it'\''s.pub' ~/.ssh/"#)
+    }
+
+    func testPermissionErrorsAreBlockedButMissingFilesAreNot() throws {
+        let root = URL(fileURLWithPath: "/private/tmp/fordcr-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let key = root.appending(path: "key.pub")
+        try "ssh-ed25519 AAAA test".write(to: key, atomically: true, encoding: .utf8)
+        XCTAssertTrue(ContainerAccess.canRead(key.path))
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: key.path)
+        XCTAssertFalse(ContainerAccess.canRead(key.path), "a file ssh cannot open is reported")
+        XCTAssertTrue(ContainerAccess.canRead(root.appending(path: "missing.pub").path), "ssh skips missing files")
+    }
+}

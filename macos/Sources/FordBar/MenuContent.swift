@@ -13,6 +13,10 @@ struct MenuContent: View {
 
             UpdateCard(updater: updater)
 
+            if let issue = model.accessIssue {
+                AccessCard(model: model, issue: issue)
+            }
+
             if let error = model.listError {
                 Banner(message: error)
             } else if let error = model.actionError {
@@ -33,6 +37,7 @@ struct MenuContent: View {
         }
         .padding(14)
         .frame(width: 380)
+        .task { await model.recheckAccess() }
     }
 
     private var rows: some View {

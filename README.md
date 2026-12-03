@@ -187,10 +187,12 @@ If the release notes say the app is not notarized, macOS blocks the first launch
 editor: Default, a detected Secretive or 1Password agent, or a custom socket. Alternatively, set `IdentityAgent` in
 `~/.ssh/config`, which every SSH client honors.
 
-If the logs show `Load key ".../Library/Containers/...": Operation not permitted`, macOS stopped ssh started by the
-app from reading another app's data. This happens, for example, when `IdentityFile` points at a Secretive public key
-inside its container. Terminal apps have their own permission for this. Copy the `.pub` file into `~/.ssh` and point
-`IdentityFile` at the copy, or allow ford under **System Settings > Privacy & Security > Full Disk Access**.
+If `IdentityFile` points into another app's container, as with a Secretive public key, macOS stops ssh started by
+the app from reading it, even though Terminal can. ford checks before opening such a rule and shows **Allow ford to
+read ... data**: **Allow Access…** opens Full Disk Access and shows ford in Finder so you can add it, and
+**Try Again** opens the rule once access works. macOS does not show its own dialog for this to an app without a
+registered developer signature, and may need the permission again after an update. To avoid the permission, copy
+the `.pub` file into `~/.ssh` and point `IdentityFile` at the copy; the rule editor can copy the command.
 
 The app includes its own copy of the `ford` CLI for its own use; it does not add `ford` to your PATH. Install the
 command line separately with the installer above.

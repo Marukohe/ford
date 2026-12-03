@@ -216,6 +216,10 @@ private struct RuleEditor: View {
         Form {
             Section { summary }
 
+            if let original, let issue = model.accessIssue, issue.ruleID == original.id {
+                Section { AccessCard(model: model, issue: issue, detailed: true) }
+            }
+
             Section {
                 FormField(title: "Session name", text: $draft.name, prompt: "web")
                 HostField(title: "SSH host", text: $draft.host, prompt: "devbox or user@example.com",

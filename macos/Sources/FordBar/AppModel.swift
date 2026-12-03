@@ -20,6 +20,18 @@ final class AppModel {
     private(set) var sshHosts: [SSHHost] = []
     private(set) var sshConfigError: String?
 
+    /// Files ssh needs from another app's container that macOS does not let ford read. Shown as a permission request.
+    struct AccessIssue: Equatable {
+        let ruleID: UUID
+        let ruleName: String
+        let owner: String
+        let files: [String]
+        /// Set after Try Again finds the files still blocked.
+        var stillBlocked = false
+    }
+
+    private(set) var accessIssue: AccessIssue?
+
     private let locatedCLI: FordCLI?
     private let store: RuleStore?
 
@@ -202,6 +214,14 @@ final class AppModel {
         let key = rule.id.uuidString
         busy.insert(key)
         defer { busy.remove(key) }
+        let blocked = await blockedFiles(for: rule)
+        if let first = blocked.first {
+            let owner = ContainerAccess.owner(of: first, home: Self.home) ?? "another app"
+            accessIssue = AccessIssue(ruleID: rule.id, ruleName: rule.name, owner: owner, files: blocked)
+            ruleErrors[rule.id] = "ford needs permission to read \(owner) data that ssh uses. See Allow Access."
+            return false
+        }
+        if accessIssue?.ruleID == rule.id { accessIssue = nil }
         do {
             let result = try await cli.open(rule)
             ruleErrors[rule.id] = result.succeeded ? nil : Self.withHints(result.failureMessage)
@@ -232,6 +252,55 @@ final class AppModel {
         }
         return message == nil
     }
+
+    private static let home = FileManager.default.homeDirectoryForCurrentUser
+
+    /// Container files named by the SSH configuration for the rule's host and jump host that this app cannot read.
+    /// If `ssh -G` itself fails, nothing is reported here and ford shows ssh's own error.
+    private func blockedFiles(for rule: Rule) async -> [String] {
+        let ssh = URL(fileURLWithPath: "/usr/bin/ssh")
+        let environment = rule.environment(base: ProcessInfo.processInfo.environment)
+        var queries = [ContainerAccess.sshConfigArguments(host: rule.host)]
+        if let jump = rule.jump { queries.append(ContainerAccess.sshConfigArguments(host: jump, isJump: true)) }
+        var files: [String] = []
+        for arguments in queries {
+            guard let result = try? await Subprocess.run(ssh, arguments, environment: environment, timeout: 10),
+                  result.succeeded
+            else { continue }
+            for file in ContainerAccess.protectedFiles(sshConfig: result.stdout, home: Self.home)
+            where !files.contains(file) {
+                files.append(file)
+            }
+        }
+        return await Self.unreadable(files)
+    }
+
+    /// Off the main thread: when macOS can ask the user, the read waits for the answer.
+    private nonisolated static func unreadable(_ files: [String]) async -> [String] {
+        await Task.detached { files.filter { !ContainerAccess.canRead($0) } }.value
+    }
+
+    /// Checks the blocked files again, and opens the rule once they are readable.
+    func retryAccess() async {
+        guard let issue = accessIssue else { return }
+        if await Self.unreadable(issue.files).isEmpty {
+            accessIssue = nil
+            if let rule = rules.first(where: { $0.id == issue.ruleID }) { await open(rule) }
+        } else {
+            accessIssue?.stillBlocked = true
+        }
+    }
+
+    /// Clears the request quietly if access was granted meanwhile, for example while the menu was closed.
+    func recheckAccess() async {
+        guard let issue = accessIssue else { return }
+        if await Self.unreadable(issue.files).isEmpty, accessIssue == issue {
+            accessIssue = nil
+            ruleErrors[issue.ruleID] = nil
+        }
+    }
+
+    func dismissAccessIssue() { accessIssue = nil }
 
     /// ford's message unchanged, followed by explanations for app-specific causes.
     private static func withHints(_ message: String) -> String {
