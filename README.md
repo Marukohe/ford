@@ -181,6 +181,11 @@ shasum -a 256 --check --ignore-missing SHA256SUMS
 If the release notes say the app is not notarized, macOS blocks the first launch. Allow it once in
 **System Settings > Privacy & Security > Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/ford.app`.
 
+**SSH agents such as Secretive or 1Password:** apps opened from Finder do not read `~/.zshrc`, so an
+`SSH_AUTH_SOCK` exported there does not reach the app. When the app finds Secretive or 1Password, it asks once whether
+to use it; you can change this later in **Settings (⌘,) > SSH Agent**. Alternatively, set `IdentityAgent` in
+`~/.ssh/config`, which every SSH client honors.
+
 The app includes its own copy of the `ford` CLI for its own use; it does not add `ford` to your PATH. Install the
 command line separately with the installer above. Update the app by downloading a newer DMG; `ford update` updates
 only the command-line installation.

@@ -346,3 +346,105 @@ final class RuleGroupTests: XCTestCase {
         XCTAssertNil(decoded.group, "rules saved before groups still load")
     }
 }
+
+/// Binds a Unix domain socket at `path` and returns its descriptor; the caller closes it.
+private func bindUnixSocket(_ path: String) throws -> Int32 {
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else { throw XCTSkip("cannot create socket") }
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    let bytes = Array(path.utf8)
+    guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { throw XCTSkip("socket path too long") }
+    withUnsafeMutableBytes(of: &address.sun_path) { buffer in
+        buffer.copyBytes(from: bytes)
+    }
+    let result = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    XCTAssertEqual(result, 0, String(cString: strerror(errno)))
+    return fd
+}
+
+final class SSHAgentTests: XCTestCase {
+    func testEnvironmentOverridesOnlyWhenASocketIsChosen() {
+        let base = ["SSH_AUTH_SOCK": "/launchd/Listeners", "HOME": "/Users/x"]
+        XCTAssertEqual(SSHAgent.environment(base: base, socket: nil), base)
+        XCTAssertEqual(SSHAgent.environment(base: base, socket: ""), base)
+        XCTAssertEqual(SSHAgent.environment(base: base, socket: "/s/agent.sock")["SSH_AUTH_SOCK"], "/s/agent.sock")
+        XCTAssertEqual(SSHAgent.environment(base: base, socket: "/s/agent.sock")["HOME"], "/Users/x")
+        XCTAssertEqual(SSHAgent.expand("~/a/b", home: URL(fileURLWithPath: "/Users/x")), "/Users/x/a/b")
+        XCTAssertEqual(SSHAgent.expand("/abs", home: URL(fileURLWithPath: "/Users/x")), "/abs")
+    }
+
+    func testDetectsSecretiveOnlyWhenItsSocketExists() throws {
+        // Short root: Unix socket paths are limited to 104 bytes on macOS.
+        let home = URL(fileURLWithPath: "/private/tmp/fa-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let directory = home.appending(path: "Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = directory.appending(path: "socket.ssh").path
+        XCTAssertEqual(SSHAgent.detected(home: home), [])
+
+        FileManager.default.createFile(atPath: path, contents: Data())
+        XCTAssertFalse(SSHAgent.isSocket(path), "a regular file is not an agent")
+        XCTAssertEqual(SSHAgent.detected(home: home), [])
+        try FileManager.default.removeItem(atPath: path)
+
+        let fd = try bindUnixSocket(path)
+        defer { close(fd) }
+        XCTAssertTrue(SSHAgent.isSocket(path))
+        XCTAssertEqual(SSHAgent.detected(home: home).map(\.name), ["Secretive"])
+        XCTAssertFalse(SSHAgent.isSocket("relative/socket.ssh"))
+    }
+}
+
+/// The chosen agent must reach ssh through ford's detached supervisor, not just the ford CLI process.
+final class AgentIntegrationTests: XCTestCase {
+    func testChosenAgentSocketReachesSSH() async throws {
+        guard let bin = ProcessInfo.processInfo.environment["FORD_TEST_BIN"] else {
+            throw XCTSkip("FORD_TEST_BIN is not set")
+        }
+        let root = URL(fileURLWithPath: "/private/tmp/fordag-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["home", "run", "state", "bin"] {
+            try FileManager.default.createDirectory(
+                at: root.appending(path: name), withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+        }
+        let ssh = root.appending(path: "bin/ssh")
+        try """
+        #!/bin/sh
+        if [ "$1" = -G ]; then printf 'hostname probe.invalid\\nforkafterauthentication no\\n'; exit 0; fi
+        printf 'agent=%s\\n' "$SSH_AUTH_SOCK" >&2
+        exec sleep 300
+        """.write(to: ssh, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ssh.path)
+        let agent = root.appending(path: "agent.sock").path
+        let base = [
+            "HOME": root.appending(path: "home").path,
+            "XDG_RUNTIME_DIR": root.appending(path: "run").path,
+            "XDG_STATE_HOME": root.appending(path: "state").path,
+            "PATH": root.appending(path: "bin").path + ":/usr/bin:/bin",
+            "SSH_AUTH_SOCK": "/launchd/default/Listeners",
+        ]
+        let cli = FordCLI(executable: URL(fileURLWithPath: bin),
+                          environment: SSHAgent.environment(base: base, socket: agent))
+        let rule = Rule(name: "agent", host: "devbox", mappings: [.init(local: 47141, remote: 1)])
+
+        let opened = try await cli.open(rule)
+        XCTAssertTrue(opened.succeeded, opened.failureMessage)
+        let sessions = try await cli.list()
+        let session = try XCTUnwrap(rule.session(in: sessions))
+        var logs = ""
+        for _ in 0..<50 where !logs.contains("agent=") {
+            logs = try await cli.logs(id: session.id).stdout
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(logs.contains("agent=\(agent)"), logs)
+        XCTAssertFalse(logs.contains("/launchd/default/Listeners"))
+        let closed = try await cli.close(id: session.id)
+        XCTAssertTrue(closed.succeeded, closed.failureMessage)
+    }
+}

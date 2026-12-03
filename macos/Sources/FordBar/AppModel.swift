@@ -20,13 +20,50 @@ final class AppModel {
     private(set) var sshHosts: [SSHHost] = []
     private(set) var sshConfigError: String?
 
-    let cli: FordCLI?
+    private let locatedCLI: FordCLI?
     private let store: RuleStore?
+
+    /// Agent socket passed to ford as SSH_AUTH_SOCK; `nil` keeps the environment macOS gives the app.
+    var agentSocket: String? {
+        didSet { UserDefaults.standard.set(agentSocket, forKey: Self.agentSocketKey) }
+    }
+    /// Whether the user has made an agent choice; until then a detected agent is offered once.
+    var agentChosen: Bool {
+        didSet { UserDefaults.standard.set(agentChosen, forKey: Self.agentChosenKey) }
+    }
+    private(set) var detectedAgents: [SSHAgent.Known] = []
+    private static let agentSocketKey = "sshAgentSocket"
+    private static let agentChosenKey = "sshAgentChosen"
+
+    /// ford with the chosen agent applied. Built per use so a settings change affects the next command.
+    var cli: FordCLI? {
+        locatedCLI.map { located in
+            FordCLI(executable: located.executable, environment: SSHAgent.environment(
+                base: ProcessInfo.processInfo.environment, socket: agentSocket))
+        }
+    }
+
+    /// A detected agent to offer when the app still uses the default and the user has not decided.
+    var suggestedAgent: SSHAgent.Known? {
+        guard !agentChosen, agentSocket == nil else { return nil }
+        let current = ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"]
+        return detectedAgents.first { $0.path != current }
+    }
+
+    func chooseAgent(_ socket: String?) {
+        agentSocket = socket.map { SSHAgent.expand($0) }.flatMap { $0.isEmpty ? nil : $0 }
+        agentChosen = true
+    }
+
+    func reloadAgents() { detectedAgents = SSHAgent.detected() }
     private var storeError: String?
     private var poller: Task<Void, Never>?
 
     init() {
-        cli = FordCLI.locate()
+        locatedCLI = FordCLI.locate()
+        agentSocket = UserDefaults.standard.string(forKey: Self.agentSocketKey)
+        agentChosen = UserDefaults.standard.bool(forKey: Self.agentChosenKey)
+        detectedAgents = SSHAgent.detected()
         do {
             let store = try RuleStore.standard()
             self.store = store
@@ -150,6 +187,11 @@ final class AppModel {
     /// Runs `ford open` for one rule and records its outcome beside the rule.
     private func launch(_ rule: Rule) async -> Bool {
         guard let cli else { return false }
+        if let socket = agentSocket, !SSHAgent.isSocket(socket) {
+            ruleErrors[rule.id] = "SSH agent socket not found: \(socket). Start the agent (for example Secretive) "
+                + "or choose another agent in Settings."
+            return false
+        }
         do {
             try rule.validate()
         } catch {

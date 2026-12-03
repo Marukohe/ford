@@ -4,6 +4,12 @@ Notable changes in each version of ford.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Mac app can now use SSH agents that your shell sets up, such as Secretive or 1Password. Apps opened from Finder
+  do not read `~/.zshrc`, so sessions used macOS's default agent and could not reach those keys or show the Touch ID
+  prompt. Choose the agent in Settings (⌘,); the app offers a detected agent once.
+
 ## [0.5.0]
 
 ### Added
