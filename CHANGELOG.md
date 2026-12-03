@@ -4,6 +4,8 @@ Notable changes in each version of ford.
 
 ## [Unreleased]
 
+## [0.5.3]
+
 ### Changed
 
 - Ask for access instead of failing when ssh needs a key inside another app's container, such as a Secretive public
