@@ -75,11 +75,20 @@ public struct FordCLI: Sendable {
     /// Runs ford and collects its output. On timeout only this ford CLI process is terminated; sessions belong to
     /// their own supervisors and are not touched.
     public func run(_ arguments: [String], timeout: TimeInterval) async throws -> CommandResult {
-        let (executable, environment) = (self.executable, self.environment)
-        return try await withCheckedThrowingContinuation { continuation in
+        try await Subprocess.run(executable, arguments, environment: environment, timeout: timeout)
+    }
+}
+
+/// Runs an executable with an argument array and collects its output. No shell is involved.
+public enum Subprocess {
+    /// On timeout only this process is terminated, and the outcome is reported as unknown.
+    public static func run(
+        _ executable: URL, _ arguments: [String], environment: [String: String]? = nil, timeout: TimeInterval
+    ) async throws -> CommandResult {
+        try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 continuation.resume(with: Result {
-                    try Self.runBlocking(executable, arguments, environment: environment, timeout: timeout)
+                    try runBlocking(executable, arguments, environment: environment, timeout: timeout)
                 })
             }
         }
@@ -101,20 +110,20 @@ public struct FordCLI: Sendable {
         process.terminationHandler = { _ in exited.signal() }
         try process.run()
 
-        // Drain both pipes concurrently so a full pipe cannot stall ford.
+        // Drain both pipes concurrently so a full pipe cannot stall the process.
         let group = DispatchGroup()
         nonisolated(unsafe) var outData = Data()
         nonisolated(unsafe) var errData = Data()
         DispatchQueue.global().async(group: group) { outData = out.fileHandleForReading.readDataToEndOfFile() }
         DispatchQueue.global().async(group: group) { errData = err.fileHandleForReading.readDataToEndOfFile() }
 
-        let command = (["ford"] + arguments).joined(separator: " ")
+        let command = ([executable.lastPathComponent] + arguments).joined(separator: " ")
         if exited.wait(timeout: .now() + timeout) == .timedOut {
             process.terminate()
             exited.wait()
             throw CLIError("\(command) did not finish within \(Int(timeout)) seconds; the outcome is unknown.")
         }
-        // ford has exited; its output pipes close unless a descendant kept them open.
+        // The process has exited; its output pipes close unless a descendant kept them open.
         if group.wait(timeout: .now() + 5) == .timedOut {
             throw CLIError("\(command) exited with status \(process.terminationStatus) but its output stayed open.")
         }

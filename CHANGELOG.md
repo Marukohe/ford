@@ -4,6 +4,12 @@ Notable changes in each version of ford.
 
 ## [Unreleased]
 
+### Added
+
+- Update the Mac app in place. It checks for a new release daily, or on demand from the menu, then downloads,
+  verifies, and installs it and restarts. Running sessions keep running. Apps older than this version still need
+  this one update downloaded by hand.
+
 ### Changed
 
 - Choose the SSH agent per rule in the Mac app instead of once for the whole app, since hosts often use different

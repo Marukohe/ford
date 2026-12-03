@@ -169,6 +169,7 @@ ford for Mac puts your tunnels in the menu bar. Save a rule once, then switch it
 - Group rules (for example *Work* and *Home Lab*), then open or close a whole group, or every rule, in one click.
 - Live state for each rule, port chips, SSH logs, and errors shown next to the rule that failed.
 - Sessions opened in the app appear in `ford list` in a terminal and vice versa; quitting the app leaves them running.
+- Update in place: the app checks for a new release once a day, and on demand with the download button in the menu.
 
 **Install:** download `ford-vX.Y.Z-macos-arm64.dmg` from the
 [latest release](https://github.com/Marukohe/ford/releases/latest), open it, and drag **ford** into Applications.
@@ -192,8 +193,13 @@ inside its container. Terminal apps have their own permission for this. Copy the
 `IdentityFile` at the copy, or allow ford under **System Settings > Privacy & Security > Full Disk Access**.
 
 The app includes its own copy of the `ford` CLI for its own use; it does not add `ford` to your PATH. Install the
-command line separately with the installer above. Update the app by downloading a newer DMG; `ford update` updates
-only the command-line installation.
+command line separately with the installer above.
+
+**Update:** when a newer release exists, the menu offers **Update and Restart**. The app downloads the new disk image,
+checks it against the release's `SHA256SUMS`, verifies the new app, replaces itself, and restarts; running sessions
+keep running. Like the CLI installer, it trusts the GitHub download over HTTPS and the checksum, not a publisher
+signature, and macOS does not ask to allow the updated app again. The app must be in a folder you can write to, such
+as Applications; otherwise download the DMG by hand. `ford update` updates only the command-line installation.
 
 **Build from source** with Xcode 26 or later:
 

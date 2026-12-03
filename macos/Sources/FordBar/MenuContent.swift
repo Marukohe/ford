@@ -4,11 +4,14 @@ import SwiftUI
 
 struct MenuContent: View {
     let model: AppModel
+    let updater: Updater
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
+
+            UpdateCard(updater: updater)
 
             if let error = model.listError {
                 Banner(message: error)
@@ -164,6 +167,20 @@ struct MenuContent: View {
                     Label("Manage Rules…", systemImage: "slider.horizontal.3")
                 }
                 .buttonStyle(.glass)
+                if updater.isSupported {
+                    Button {
+                        Task { await updater.check(userInitiated: true) }
+                    } label: {
+                        if updater.phase == .checking {
+                            ProgressView().controlSize(.mini).frame(width: 16, height: 16)
+                        } else {
+                            Image(systemName: "arrow.down.circle").frame(width: 16, height: 16)
+                        }
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(updater.isBusy)
+                    .help("Check for Updates")
+                }
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
                     .buttonStyle(.glass)
@@ -181,6 +198,70 @@ struct MenuContent: View {
 }
 
 /// Compact open-all and close-all buttons for one group.
+/// Update offer and progress, shown below the header only when there is something to say.
+private struct UpdateCard: View {
+    let updater: Updater
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        switch updater.phase {
+        case .idle, .checking:
+            EmptyView()
+        case .upToDate:
+            HStack(spacing: 8) {
+                Label("ford \(updater.current ?? "") is up to date", systemImage: "checkmark.circle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.green)
+                Spacer()
+                dismissButton
+            }
+            .padding(10)
+            .card()
+        case .available(let release):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label("ford \(release.version) is available", systemImage: "arrow.down.circle.fill")
+                        .font(.callout.weight(.semibold))
+                    Spacer()
+                    dismissButton
+                }
+                Text("You have \(updater.current ?? "an older version"). ford restarts after updating; "
+                    + "running sessions keep running.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Update and Restart") { Task { await updater.install(release) } }
+                        .buttonStyle(.glassProminent)
+                    Button("Release Notes") { openURL(updater.releaseNotesURL(release)) }
+                        .buttonStyle(.glass)
+                }
+                .controlSize(.small)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card()
+        case .installing(let message):
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(message).font(.callout)
+                Spacer()
+            }
+            .padding(10)
+            .card()
+        case .failed(let message):
+            Banner(message: message) { updater.dismiss() }
+        }
+    }
+
+    private var dismissButton: some View {
+        Button { updater.dismiss() } label: { Image(systemName: "xmark").font(.caption2.weight(.bold)) }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("Dismiss")
+    }
+}
+
 private struct GroupActions: View {
     let model: AppModel
     let rules: [Rule]

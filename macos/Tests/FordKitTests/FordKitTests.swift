@@ -490,3 +490,150 @@ final class AgentIntegrationTests: XCTestCase {
         XCTAssertTrue(closed.succeeded, closed.failureMessage)
     }
 }
+
+final class AppUpdateTests: XCTestCase {
+    private let digest = String(repeating: "ab", count: 32)
+
+    func testParsesTheDiskImageFromReleaseChecksums() throws {
+        let manifest = """
+            \(digest)  ford-v0.5.2-aarch64-apple-darwin.tar.gz
+            \(digest)  ford-v0.5.2-macos-arm64.dmg
+            \(digest)  ford-v0.5.2-x86_64-unknown-linux-musl.tar.gz
+            """
+        let release = try AppUpdater.parse(manifest: manifest)
+        XCTAssertEqual(release, AppRelease(version: "0.5.2", diskImage: "ford-v0.5.2-macos-arm64.dmg", sha256: digest))
+        XCTAssertEqual(AppUpdater().diskImageURL(release).absoluteString,
+                       "https://github.com/Marukohe/ford/releases/download/v0.5.2/ford-v0.5.2-macos-arm64.dmg")
+
+        XCTAssertThrowsError(try AppUpdater.parse(manifest: "\(digest)  ford-v0.5.2-aarch64-apple-darwin.tar.gz"))
+        XCTAssertThrowsError(try AppUpdater.parse(manifest: "ABC  ford-v0.5.2-macos-arm64.dmg"))
+        XCTAssertThrowsError(try AppUpdater.parse(manifest: "\(digest.uppercased())  ford-v0.5.2-macos-arm64.dmg"))
+        XCTAssertThrowsError(try AppUpdater.parse(
+            manifest: "\(digest)  ford-v0.5.2-macos-arm64.dmg\n\(digest)  ford-v0.5.3-macos-arm64.dmg"))
+        XCTAssertThrowsError(try AppUpdater.parse(manifest: "\(digest)  ford-v0.5-macos-arm64.dmg"))
+    }
+
+    func testComparesVersions() {
+        XCTAssertTrue(AppUpdater.isNewer("0.5.2", than: "0.5.1"))
+        XCTAssertTrue(AppUpdater.isNewer("0.10.0", than: "0.9.9"), "numeric, not lexical")
+        XCTAssertTrue(AppUpdater.isNewer("1.0.0", than: "1.0.0-rc.1"))
+        XCTAssertFalse(AppUpdater.isNewer("0.5.1", than: "0.5.1"))
+        XCTAssertFalse(AppUpdater.isNewer("0.5.0", than: "0.5.1"), "never downgrade")
+        XCTAssertFalse(AppUpdater.isNewer("1.0.0-rc.1", than: "1.0.0"))
+        XCTAssertFalse(AppUpdater.isNewer("garbage", than: "0.5.1"))
+    }
+
+    func testRefusesLocationsItCannotReplace() {
+        XCTAssertThrowsError(try AppUpdater.checkInstallLocation(URL(fileURLWithPath: "/usr/local/bin/FordBar")))
+        XCTAssertThrowsError(try AppUpdater.checkInstallLocation(
+            URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/1234/d/ford.app")))
+        XCTAssertThrowsError(try AppUpdater.checkInstallLocation(URL(fileURLWithPath: "/System/Applications/ford.app")))
+    }
+}
+
+/// Installs a real disk image served from file URLs laid out like GitHub releases. Needs hdiutil and FORD_TEST_BIN.
+final class AppUpdateIntegrationTests: XCTestCase {
+    func testDownloadsVerifiesAndSwapsTheApp() async throws {
+        guard let bin = ProcessInfo.processInfo.environment["FORD_TEST_BIN"] else {
+            throw XCTSkip("FORD_TEST_BIN is not set")
+        }
+        let fordVersion = try await Subprocess.run(URL(fileURLWithPath: bin), ["--version"], timeout: 15).stdout
+        let version = String(fordVersion.trimmingCharacters(in: .whitespacesAndNewlines).dropFirst("ford ".count))
+        let root = URL(fileURLWithPath: "/private/tmp/fordup-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let image = root.appending(path: "image")
+        try makeApp(at: image.appending(path: "ford.app"), version: version, ford: URL(fileURLWithPath: bin))
+        let name = "ford-v\(version)-macos-arm64.dmg"
+        let releases = root.appending(path: "repo/releases")
+        let assets = releases.appending(path: "download/v\(version)")
+        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        try await run("hdiutil", ["create", "-quiet", "-fs", "HFS+", "-format", "UDZO", "-volname", "ford",
+                                  "-srcfolder", image.path, assets.appending(path: name).path])
+        let digest = try AppUpdater.sha256(of: assets.appending(path: name))
+        let latest = releases.appending(path: "latest/download")
+        try FileManager.default.createDirectory(at: latest, withIntermediateDirectories: true)
+
+        let applications = root.appending(path: "Applications")
+        let installed = applications.appending(path: "ford.app")
+        try makeApp(at: installed, version: "0.0.1", ford: URL(fileURLWithPath: bin))
+        let updater = AppUpdater(repository: root.appending(path: "repo"))
+
+        // A checksum mismatch stops before anything is replaced.
+        try "\(String(repeating: "0", count: 64))  \(name)\n"
+            .write(to: latest.appending(path: "SHA256SUMS"), atomically: true, encoding: .utf8)
+        let bad = try await updater.latest()
+        let badWork = root.appending(path: "work-bad")
+        try FileManager.default.createDirectory(at: badWork, withIntermediateDirectories: true)
+        do {
+            _ = try await updater.download(bad, into: badWork)
+            XCTFail("a mismatched checksum must be rejected")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Checksum mismatch"), error.localizedDescription)
+        }
+        XCTAssertEqual(try bundleVersion(installed), "0.0.1")
+
+        try "\(digest)  \(name)\n".write(to: latest.appending(path: "SHA256SUMS"), atomically: true, encoding: .utf8)
+        let release = try await updater.latest()
+        XCTAssertEqual(release.version, version)
+        XCTAssertTrue(AppUpdater.isNewer(release.version, than: "0.0.1"))
+        let work = root.appending(path: "work")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let downloaded = try await updater.download(release, into: work)
+        try await updater.install(diskImage: downloaded, release: release, replacing: installed, work: work)
+
+        XCTAssertEqual(try bundleVersion(installed), version)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: applications.path), ["ford.app"],
+                       "the staged copy and the previous app are removed")
+        let mounts = try await run("hdiutil", ["info"])
+        XCTAssertFalse(mounts.contains(work.appending(path: "mount").path), "the disk image is detached")
+
+        // An app that is not ford is rejected and the installed app stays.
+        try makeApp(at: image.appending(path: "ford.app"), version: version, ford: URL(fileURLWithPath: bin),
+                     identifier: "example.other")
+        do {
+            try await AppUpdater.validate(app: image.appending(path: "ford.app"), version: version)
+            XCTFail("another bundle identifier must be rejected")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("not ford"), error.localizedDescription)
+        }
+    }
+
+    private func makeApp(at app: URL, version: String, ford: URL, identifier: String = AppUpdater.bundleIdentifier)
+        throws
+    {
+        try? FileManager.default.removeItem(at: app)
+        let macOS = app.appending(path: "Contents/MacOS")
+        try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: macOS.appending(path: "FordBar"))
+        try FileManager.default.copyItem(at: ford, to: macOS.appending(path: "ford"))
+        let info: NSDictionary = [
+            "CFBundleIdentifier": identifier, "CFBundleShortVersionString": version, "CFBundleVersion": version,
+            "CFBundleExecutable": "FordBar", "CFBundlePackageType": "APPL",
+        ]
+        try info.write(to: app.appending(path: "Contents/Info.plist"))
+        let sign = Process()
+        sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        sign.arguments = ["--force", "--sign", "-", macOS.appending(path: "ford").path]
+        try sign.run()
+        sign.waitUntilExit()
+        let bundle = Process()
+        bundle.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        bundle.arguments = ["--force", "--sign", "-", app.path]
+        try bundle.run()
+        bundle.waitUntilExit()
+        XCTAssertEqual(bundle.terminationStatus, 0, "ad hoc signing the test app")
+    }
+
+    private func bundleVersion(_ app: URL) throws -> String? {
+        (NSDictionary(contentsOf: app.appending(path: "Contents/Info.plist")) as? [String: Any])?[
+            "CFBundleShortVersionString"] as? String
+    }
+
+    @discardableResult
+    private func run(_ tool: String, _ arguments: [String]) async throws -> String {
+        let result = try await Subprocess.run(URL(fileURLWithPath: "/usr/bin/\(tool)"), arguments, timeout: 120)
+        XCTAssertTrue(result.succeeded, "\(tool): \(result.stderr)")
+        return result.stdout
+    }
+}

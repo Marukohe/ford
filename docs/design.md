@@ -686,6 +686,20 @@ in a terminal and vice versa. The terminal CLI remains a complete, independent i
   `XDG_RUNTIME_DIR` or `XDG_STATE_HOME` makes the app and terminal use different state directories.
 - **Exposure:** Binds default to `127.0.0.1`; any other address must be typed explicitly, and the editor notes that
   `0.0.0.0` exposes listeners to the network.
+- **Updates:** The app reads `releases/latest/download/SHA256SUMS`, the same manifest as the CLI installer, so no
+  GitHub API call or token is used. It checks 30 seconds after launch and then daily; failures of these automatic
+  checks stay silent, while a check from the menu reports them. The manifest must list exactly one
+  `ford-vX.Y.Z-macos-arm64.dmg`, and only a strictly newer version is offered, never a downgrade. Installing downloads
+  the image, verifies its SHA-256, mounts it read-only (`hdiutil`, no browse or auto-open), and copies `ford.app` with
+  `ditto` beside the installed app. The copy must have the app's bundle identifier, the expected version in its
+  Info.plist and from its bundled `ford --version`, and a valid code signature (`codesign --verify --deep --strict`).
+  `renamex_np` with `RENAME_SWAP` then exchanges the two bundles atomically, so any earlier failure leaves the
+  installed app unchanged. The previous bundle is deleted, the new app is opened as a new instance, and the old one
+  quits. Running sessions are untouched: supervisors are separate processes, and the control protocol is versioned.
+  The checksum comes from the same HTTPS origin as the image, so it detects corruption and mismatched files, not a
+  compromised release; an app the updater downloads itself is not quarantined, so Gatekeeper does not ask again.
+  Updating is refused for App Translocation paths and for locations the user cannot write; the app then points to a
+  manual download.
 
 `scripts/build-macos-app.sh` builds the release CLI and app for the host architecture and writes `Info.plist` with
 `LSUIElement` (no Dock icon). The app icon is an Icon Composer document, `macos/AppIcon.icon`: a brand-blue gradient
@@ -696,8 +710,8 @@ ID identity and the hardened runtime when `FORD_CODESIGN_IDENTITY` is set. Relea
 `ford-vX.Y.Z-macos-arm64.dmg` alongside the CLI archives; see [releasing.md](releasing.md#macos-app-disk-image). The
 image is notarized only when signing secrets are configured; otherwise the release notes say so. Universal (Intel) app
 builds are not provided. The bundled ford is private to the app and is not put on PATH. It must not run `ford update` in
-place, because that would modify the signed bundle; the app is updated by installing a newer image. Requires macOS 26 or
-later.
+place, because that would modify the signed bundle; the app updates by replacing the whole bundle from a newer
+image. Requires macOS 26 or later.
 
 The interface uses the macOS 26 Liquid Glass design: glass is applied to controls (buttons, the header symbol, toolbars,
 and the system sidebar), while rule rows are quiet fill cards so glass is never stacked on the menu's own glass panel.

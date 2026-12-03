@@ -6,10 +6,11 @@ import SwiftUI
 struct FordBarApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = AppModel()
+    @State private var updater = Updater()
 
     var body: some Scene {
         MenuBarExtra {
-            MenuContent(model: model)
+            MenuContent(model: model, updater: updater)
         } label: {
             Image(systemName: model.activeSessions.isEmpty
                 ? "point.3.connected.trianglepath.dotted" : "point.3.filled.connected.trianglepath.dotted")

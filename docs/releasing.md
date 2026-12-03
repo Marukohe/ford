@@ -94,7 +94,8 @@ SHA256SUMS
 ```
 
 The installer and `ford update` select only `.tar.gz` CLI archives, so the disk image line in SHA256SUMS does not
-affect them.
+affect them. The Mac app's updater reads the same manifest and requires exactly one `ford-vX.Y.Z-macos-arm64.dmg`
+line; keep that name and the `ford.app` layout inside the image, or installed apps can no longer update themselves.
 
 Every archive contains `ford`, README.md, CHANGELOG.md, and the linked documentation under `docs/`. The executable is
 built and smoke-tested on a runner of the matching architecture. Linux musl builds use Rust's bundled linker and
