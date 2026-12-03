@@ -4,6 +4,17 @@ Notable changes in each version of ford.
 
 ## [Unreleased]
 
+### Changed
+
+- Choose the SSH agent per rule in the Mac app instead of once for the whole app, since hosts often use different
+  agents. The app-wide choice from 0.5.1 is copied to existing rules that have none, and the Settings window is
+  removed.
+
+### Fixed
+
+- Explain "Operation not permitted" when ssh started by the Mac app cannot read a key inside another app's container,
+  such as a Secretive public key named by `IdentityFile`. The hint appears beside open errors and in the logs.
+
 ## [0.5.1]
 
 ### Added

@@ -397,12 +397,55 @@ final class SSHAgentTests: XCTestCase {
         XCTAssertTrue(SSHAgent.isSocket(path))
         XCTAssertEqual(SSHAgent.detected(home: home).map(\.name), ["Secretive"])
         XCTAssertFalse(SSHAgent.isSocket("relative/socket.ssh"))
+        XCTAssertEqual(SSHAgent.known(home: home).map(\.name), ["Secretive", "1Password"],
+                       "known agents are listed even when not running")
+    }
+
+    func testRuleAgentIsOptionalPerRuleAndValidated() throws {
+        let base = ["SSH_AUTH_SOCK": "/launchd/Listeners"]
+        var plain = Rule(name: "web", host: "devbox", mappings: [.init(local: 3000, remote: 3000)])
+        XCTAssertEqual(plain.environment(base: base)["SSH_AUTH_SOCK"], "/launchd/Listeners")
+        var secretive = plain
+        secretive.name = "db"
+        secretive.agent = "/Users/x/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/socket.ssh"
+        XCTAssertNoThrow(try secretive.validate())
+        XCTAssertEqual(secretive.environment(base: base)["SSH_AUTH_SOCK"], secretive.agent)
+        XCTAssertEqual(plain.environment(base: base)["SSH_AUTH_SOCK"], "/launchd/Listeners",
+                       "one rule's agent does not affect another")
+        XCTAssertFalse(secretive.openArguments.contains { $0.contains("socket") }, "the agent is not an argument")
+        for bad in ["relative.sock", "~/agent.sock", "/tmp/a\nb"] {
+            plain.agent = bad
+            XCTAssertThrowsError(try plain.validate(), bad)
+        }
+        let old = #"{"id":"7C3B1C3E-4F44-4B7E-9D1F-0B7B2B5B6E11","name":"web","host":"devbox","#
+            + #""mappings":[{"local":3000,"remote":3000}],"socks":[],"reverseSocks":[]}"#
+        XCTAssertNil(try JSONDecoder().decode(Rule.self, from: Data(old.utf8)).agent)
+        let saved = try JSONDecoder().decode(Rule.self, from: JSONEncoder().encode(secretive))
+        XCTAssertEqual(saved.agent, secretive.agent)
+    }
+}
+
+final class SSHHintsTests: XCTestCase {
+    func testExplainsBlockedContainerReadsOnly() {
+        let blocked = """
+            ford: SSH attempt 1 using /usr/bin/ssh
+            Load key "/Users/x/Library/Containers/com.maxgoedjen.Secretive.SecretAgent/Data/PublicKeys/ab.pub": \
+            Operation not permitted
+            user@host: Permission denied (publickey).
+            """
+        let hints = SSHHints.hints(for: blocked)
+        XCTAssertEqual(hints.count, 1)
+        XCTAssertTrue(hints[0].contains("PublicKeys/ab.pub"), hints[0])
+        XCTAssertTrue(hints[0].contains("IdentityFile"))
+        XCTAssertEqual(SSHHints.hints(for: "user@host: Permission denied (publickey)."), [])
+        XCTAssertEqual(SSHHints.hints(for: #"Load key "/Users/x/.ssh/id": Operation not permitted"#), [],
+                       "only other apps' containers are protected this way")
     }
 }
 
 /// The chosen agent must reach ssh through ford's detached supervisor, not just the ford CLI process.
 final class AgentIntegrationTests: XCTestCase {
-    func testChosenAgentSocketReachesSSH() async throws {
+    func testRuleAgentSocketReachesSSH() async throws {
         guard let bin = ProcessInfo.processInfo.environment["FORD_TEST_BIN"] else {
             throw XCTSkip("FORD_TEST_BIN is not set")
         }
@@ -429,9 +472,8 @@ final class AgentIntegrationTests: XCTestCase {
             "PATH": root.appending(path: "bin").path + ":/usr/bin:/bin",
             "SSH_AUTH_SOCK": "/launchd/default/Listeners",
         ]
-        let cli = FordCLI(executable: URL(fileURLWithPath: bin),
-                          environment: SSHAgent.environment(base: base, socket: agent))
-        let rule = Rule(name: "agent", host: "devbox", mappings: [.init(local: 47141, remote: 1)])
+        let rule = Rule(name: "agent", host: "devbox", mappings: [.init(local: 47141, remote: 1)], agent: agent)
+        let cli = FordCLI(executable: URL(fileURLWithPath: bin), environment: rule.environment(base: base))
 
         let opened = try await cli.open(rule)
         XCTAssertTrue(opened.succeeded, opened.failureMessage)

@@ -5,15 +5,10 @@ import SwiftUI
 struct MenuContent: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-
-            if let agent = model.suggestedAgent {
-                agentSuggestion(agent)
-            }
 
             if let error = model.listError {
                 Banner(message: error)
@@ -35,29 +30,6 @@ struct MenuContent: View {
         }
         .padding(14)
         .frame(width: 380)
-        .onAppear { model.reloadAgents() }
-    }
-
-    /// One-time offer when an agent such as Secretive is installed but the app would use macOS's default agent.
-    private func agentSuggestion(_ agent: SSHAgent.Known) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("\(agent.name) detected", systemImage: "key.fill").font(.callout.weight(.semibold))
-            Text("Apps opened from Finder use macOS's default SSH agent, not the one your shell sets. Use "
-                + "\(agent.name) so sessions here can use its keys and ask for Touch ID?")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button("Use \(agent.name)") { model.chooseAgent(agent.path) }
-                    .buttonStyle(.glassProminent)
-                Button("Keep Default") { model.chooseAgent(nil) }
-                    .buttonStyle(.glass)
-            }
-            .controlSize(.small)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
     }
 
     private var rows: some View {
@@ -192,15 +164,6 @@ struct MenuContent: View {
                     Label("Manage Rules…", systemImage: "slider.horizontal.3")
                 }
                 .buttonStyle(.glass)
-                Button {
-                    openSettings()
-                    NSApp.activate()
-                } label: {
-                    Image(systemName: "gearshape")
-                }
-                .buttonStyle(.glass)
-                .keyboardShortcut(",")
-                .help("Settings, including the SSH agent")
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
                     .buttonStyle(.glass)

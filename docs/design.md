@@ -659,12 +659,19 @@ in a terminal and vice versa. The terminal CLI remains a complete, independent i
   `Match` blocks are ignored. `HostName`, `User`, and `Port` are shown for orientation only; ssh resolves the alias.
   The file is read when the editor opens or on request, and is never modified. Typing any host remains possible.
 - **SSH agent:** Apps launched from Finder inherit launchd's environment, not the login shell's, so an
-  `SSH_AUTH_SOCK` exported in `~/.zshrc` (Secretive's documented setup) does not reach ssh. Settings let the user
-  choose macOS's default agent, a detected Secretive or 1Password socket, or a custom socket path. A non-default
-  choice is passed to ford as `SSH_AUTH_SOCK`, so the supervisor and ssh inherit it; `IdentityAgent` in the SSH
-  configuration still takes precedence. When a known agent is detected and the user has not chosen, the menu offers
-  it once instead of switching silently. Opening is refused with a visible error if the chosen socket does not exist.
-  The app stores only the socket path; keys and prompts stay with the agent. Running sessions keep their agent.
+  `SSH_AUTH_SOCK` exported in `~/.zshrc` (Secretive's documented setup) does not reach ssh. Each rule may store an
+  agent socket: the default (the app's own `SSH_AUTH_SOCK`), a known Secretive or 1Password socket, or a custom
+  absolute path. Hosts often need different agents, so the choice belongs to the rule, not the app. A stored socket
+  is passed to that rule's ford commands as `SSH_AUTH_SOCK`, so the supervisor and ssh inherit it; `IdentityAgent` in
+  the SSH configuration still takes precedence. Opening is refused with a visible error if the socket does not exist.
+  Rules store only the socket path; keys and prompts stay with the agent. Running sessions keep their agent, and
+  `ford list` does not report it, so changing it does not mark a running session as different. Version 0.5.1 kept
+  one app-wide choice; it is copied to rules without an agent on first launch and then removed.
+- **Blocked container reads:** macOS protects other apps' containers, and ssh started by the app is attributed to the
+  app rather than to a terminal. A read such as `IdentityFile` pointing at a Secretive public key inside its container
+  can fail with "Operation not permitted". The app keeps ssh's diagnostic unchanged and adds a hint beside open
+  errors and logs: copy the public key out of the container, or grant ford Full Disk Access. The app never edits the
+  SSH configuration to work around it.
 - **Validation:** The editor mirrors ford's host, jump, name, port, and bind rules for early feedback; ford validates
   again on open. ford's stderr is shown verbatim on failure.
 - **State display:** The app polls `ford list --all --json` every 5 seconds and on demand. It shows ford's lifecycle

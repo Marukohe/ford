@@ -23,47 +23,25 @@ final class AppModel {
     private let locatedCLI: FordCLI?
     private let store: RuleStore?
 
-    /// Agent socket passed to ford as SSH_AUTH_SOCK; `nil` keeps the environment macOS gives the app.
-    var agentSocket: String? {
-        didSet { UserDefaults.standard.set(agentSocket, forKey: Self.agentSocketKey) }
-    }
-    /// Whether the user has made an agent choice; until then a detected agent is offered once.
-    var agentChosen: Bool {
-        didSet { UserDefaults.standard.set(agentChosen, forKey: Self.agentChosenKey) }
-    }
-    private(set) var detectedAgents: [SSHAgent.Known] = []
-    private static let agentSocketKey = "sshAgentSocket"
-    private static let agentChosenKey = "sshAgentChosen"
+    /// ford with the environment the app was given; per-rule commands use `cli(for:)`.
+    var cli: FordCLI? { locatedCLI }
 
-    /// ford with the chosen agent applied. Built per use so a settings change affects the next command.
-    var cli: FordCLI? {
+    /// ford with the rule's SSH agent applied, so the supervisor and ssh inherit it.
+    private func cli(for rule: Rule) -> FordCLI? {
         locatedCLI.map { located in
-            FordCLI(executable: located.executable, environment: SSHAgent.environment(
-                base: ProcessInfo.processInfo.environment, socket: agentSocket))
+            FordCLI(executable: located.executable,
+                    environment: rule.environment(base: ProcessInfo.processInfo.environment))
         }
     }
 
-    /// A detected agent to offer when the app still uses the default and the user has not decided.
-    var suggestedAgent: SSHAgent.Known? {
-        guard !agentChosen, agentSocket == nil else { return nil }
-        let current = ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"]
-        return detectedAgents.first { $0.path != current }
-    }
+    /// The SSH_AUTH_SOCK macOS gave the app, used by rules without their own agent.
+    var defaultAgentSocket: String? { ProcessInfo.processInfo.environment["SSH_AUTH_SOCK"] }
 
-    func chooseAgent(_ socket: String?) {
-        agentSocket = socket.map { SSHAgent.expand($0) }.flatMap { $0.isEmpty ? nil : $0 }
-        agentChosen = true
-    }
-
-    func reloadAgents() { detectedAgents = SSHAgent.detected() }
     private var storeError: String?
     private var poller: Task<Void, Never>?
 
     init() {
         locatedCLI = FordCLI.locate()
-        agentSocket = UserDefaults.standard.string(forKey: Self.agentSocketKey)
-        agentChosen = UserDefaults.standard.bool(forKey: Self.agentChosenKey)
-        detectedAgents = SSHAgent.detected()
         do {
             let store = try RuleStore.standard()
             self.store = store
@@ -78,6 +56,7 @@ final class AppModel {
             storeError = "Cannot locate the rules directory: \(error.localizedDescription)"
         }
         actionError = storeError
+        migrateAppWideAgent()
         poller = Task { [weak self] in
             if let cli = self?.cli { self?.version = try? await cli.version() }
             while !Task.isCancelled {
@@ -85,6 +64,28 @@ final class AppModel {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
+    }
+
+    /// Version 0.5.1 stored one agent for the whole app. Copy it to rules without an agent so they keep working,
+    /// then forget it. If the rules cannot be saved, the setting stays for the next launch.
+    private func migrateAppWideAgent() {
+        let defaults = UserDefaults.standard
+        let keys = ["sshAgentSocket", "sshAgentChosen"]
+        guard storeError == nil else { return }
+        if let socket = defaults.string(forKey: keys[0]), !socket.isEmpty {
+            let updated = rules.map { rule in
+                var rule = rule
+                if rule.agent == nil { rule.agent = socket }
+                return rule
+            }
+            do {
+                if updated != rules { try persist(updated) }
+            } catch {
+                actionError = "Cannot move the SSH agent setting to rules: \(error.localizedDescription)"
+                return
+            }
+        }
+        keys.forEach(defaults.removeObject(forKey:))
     }
 
     func reloadSSHHosts() {
@@ -186,16 +187,16 @@ final class AppModel {
 
     /// Runs `ford open` for one rule and records its outcome beside the rule.
     private func launch(_ rule: Rule) async -> Bool {
-        guard let cli else { return false }
-        if let socket = agentSocket, !SSHAgent.isSocket(socket) {
-            ruleErrors[rule.id] = "SSH agent socket not found: \(socket). Start the agent (for example Secretive) "
-                + "or choose another agent in Settings."
-            return false
-        }
+        guard let cli = cli(for: rule) else { return false }
         do {
             try rule.validate()
         } catch {
             ruleErrors[rule.id] = error.message
+            return false
+        }
+        if let socket = rule.agent, !SSHAgent.isSocket(socket) {
+            ruleErrors[rule.id] = "SSH agent socket not found: \(socket). Start the agent (for example Secretive) "
+                + "or choose another agent in this rule."
             return false
         }
         let key = rule.id.uuidString
@@ -203,7 +204,7 @@ final class AppModel {
         defer { busy.remove(key) }
         do {
             let result = try await cli.open(rule)
-            ruleErrors[rule.id] = result.succeeded ? nil : result.failureMessage
+            ruleErrors[rule.id] = result.succeeded ? nil : Self.withHints(result.failureMessage)
             return result.succeeded
         } catch {
             ruleErrors[rule.id] = error.localizedDescription
@@ -230,6 +231,11 @@ final class AppModel {
             actionError = "\(session.name ?? session.shortID): \(message)"
         }
         return message == nil
+    }
+
+    /// ford's message unchanged, followed by explanations for app-specific causes.
+    private static func withHints(_ message: String) -> String {
+        ([message] + SSHHints.hints(for: message)).joined(separator: "\n\n")
     }
 
     func logs(for session: Session) async -> String {

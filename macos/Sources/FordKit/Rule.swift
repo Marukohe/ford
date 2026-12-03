@@ -32,11 +32,13 @@ public struct Rule: Codable, Hashable, Identifiable, Sendable {
     public var retry: UInt32?
     /// Optional desktop grouping for batch open/close. App-only; unrelated to `ford group` files.
     public var group: String?
+    /// SSH agent socket passed to ford as `SSH_AUTH_SOCK`; `nil` keeps the agent macOS gives the app.
+    public var agent: String?
 
     public init(
         id: UUID = UUID(), name: String, host: String, jump: String? = nil, mappings: [PortMapping] = [],
         socks: [UInt16] = [], reverseSocks: [UInt16] = [], bind: String? = nil, retry: UInt32? = nil,
-        group: String? = nil
+        group: String? = nil, agent: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -48,6 +50,7 @@ public struct Rule: Codable, Hashable, Identifiable, Sendable {
         self.bind = bind
         self.retry = retry
         self.group = group
+        self.agent = agent
     }
 
     /// Arguments for `ford`, using the explicit `open` form so hosts named like subcommands stay unambiguous.
@@ -90,6 +93,14 @@ public struct Rule: Codable, Hashable, Identifiable, Sendable {
         if let group, !Self.isValidGroup(group) {
             throw RuleError("Group must be 1 to 64 characters without leading or trailing spaces or control characters.")
         }
+        if let agent, !SSHAgent.isValidPath(agent) {
+            throw RuleError("SSH agent socket must be an absolute path without control characters.")
+        }
+    }
+
+    /// The environment for this rule's ford commands: `base` with the rule's agent socket, if any.
+    public func environment(base: [String: String]) -> [String: String] {
+        SSHAgent.environment(base: base, socket: agent)
     }
 
     public static func isValidGroup(_ group: String) -> Bool {

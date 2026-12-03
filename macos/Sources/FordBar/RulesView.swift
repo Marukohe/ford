@@ -126,6 +126,13 @@ private struct SidebarRow: View {
     }
 }
 
+/// Which SSH agent a rule uses. Known agents are matched by socket path; any other path is custom.
+private enum AgentChoice: Hashable {
+    case inherit
+    case known(String)
+    case custom
+}
+
 /// Editable text form of a rule. Kept as text so partially typed values survive until Save validates them.
 private struct Draft: Equatable {
     var name = ""
@@ -138,6 +145,8 @@ private struct Draft: Equatable {
     var retryEnabled = false
     var retry = 10
     var group = ""
+    var agent = AgentChoice.inherit
+    var agentPath = ""
 
     init() {}
 
@@ -152,6 +161,10 @@ private struct Draft: Equatable {
         retryEnabled = (rule.retry ?? 0) > 0
         retry = rule.retry.map(Int.init).flatMap { $0 > 0 ? $0 : nil } ?? 10
         group = rule.group ?? ""
+        if let socket = rule.agent {
+            agent = SSHAgent.known().contains { $0.path == socket } ? .known(socket) : .custom
+            agentPath = agent == .custom ? socket : ""
+        }
     }
 
     func rule(id: UUID) throws(RuleError) -> Rule {
@@ -169,8 +182,20 @@ private struct Draft: Equatable {
             reverseSocks: try RuleText.ports(reverseSocks),
             bind: optional(bind),
             retry: retryEnabled ? UInt32(retry) : nil,
-            group: optional(group)
+            group: optional(group),
+            agent: agentSocket
         )
+    }
+
+    /// The socket the rule will store; `nil` keeps the app's default agent.
+    var agentSocket: String? {
+        switch agent {
+        case .inherit: nil
+        case .known(let path): path
+        case .custom:
+            agentPath.trimmingCharacters(in: .whitespaces).isEmpty
+                ? nil : SSHAgent.expand(agentPath.trimmingCharacters(in: .whitespaces))
+        }
     }
 }
 
@@ -191,7 +216,7 @@ private struct RuleEditor: View {
         Form {
             Section { summary }
 
-            Section("Connection") {
+            Section {
                 FormField(title: "Session name", text: $draft.name, prompt: "web")
                 HostField(title: "SSH host", text: $draft.host, prompt: "devbox or user@example.com",
                           model: model, onPick: suggestName)
@@ -211,6 +236,14 @@ private struct RuleEditor: View {
                         }
                     }
                 }
+                AgentField(choice: $draft.agent, defaultSocket: model.defaultAgentSocket)
+                if draft.agent == .custom {
+                    FormField(title: "Agent socket", text: $draft.agentPath, prompt: "/path/to/agent.sock")
+                }
+            } header: {
+                Text("Connection")
+            } footer: {
+                agentFooter
             }
 
             Section {
@@ -328,6 +361,22 @@ private struct RuleEditor: View {
     }
 
     /// Fills an empty session name from the picked alias, keeping only characters ford accepts in names.
+    /// Explains the agent choice, and warns when the chosen socket does not exist right now.
+    @ViewBuilder private var agentFooter: some View {
+        if let socket = draft.agentSocket, !SSHAgent.isSocket(socket) {
+            Label("No agent socket at \(socket). Start the agent before opening this rule.",
+                  systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.orange)
+        } else {
+            Text("Choose the agent that holds this host's key, such as Secretive. Apps opened from Finder do not "
+                + "read ~/.zshrc, so Default is the agent macOS provides. IdentityAgent in ~/.ssh/config takes "
+                + "precedence. Running sessions keep the agent they were opened with.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
     private func suggestName(_ host: SSHHost) {
         guard draft.name.isEmpty else { return }
         let name = String(host.alias.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") ? $0 : "_" }
@@ -391,6 +440,67 @@ private struct HostField: View {
             }
             Divider()
             Button("Reload SSH Config") { model.reloadSSHHosts() }
+        }
+    }
+}
+
+/// The rule's SSH agent, shown as a value with a menu in the shared accessory column.
+private struct AgentField: View {
+    @Binding var choice: AgentChoice
+    let defaultSocket: String?
+
+    var body: some View {
+        let agents = SSHAgent.known()
+        LabeledContent("SSH agent") {
+            HStack(spacing: 6) {
+                Text(title(agents))
+                    .foregroundStyle(choice == .inherit ? .secondary : .primary)
+                    .help(help(agents))
+                Menu {
+                    item("Default", .inherit)
+                    Divider()
+                    ForEach(agents) { agent in
+                        item(SSHAgent.isSocket(agent.path) ? agent.name : "\(agent.name) (not running)",
+                             .known(agent.path))
+                    }
+                    Divider()
+                    item("Custom Socket…", .custom)
+                } label: {
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.borderless)
+                .menuIndicator(.hidden)
+                .frame(width: Metrics.fieldAccessory)
+                .help("Choose the SSH agent for this rule")
+            }
+        }
+    }
+
+    private func item(_ title: String, _ value: AgentChoice) -> some View {
+        Button {
+            choice = value
+        } label: {
+            if choice == value { Image(systemName: "checkmark") }
+            Text(title)
+        }
+    }
+
+    private func title(_ agents: [SSHAgent.Known]) -> String {
+        switch choice {
+        case .inherit: "Default"
+        case .known(let path): agents.first { $0.path == path }?.name ?? path
+        case .custom: "Custom socket"
+        }
+    }
+
+    private func help(_ agents: [SSHAgent.Known]) -> String {
+        switch choice {
+        case .inherit: "SSH_AUTH_SOCK from macOS: \(defaultSocket ?? "not set")"
+        case .known(let path): path
+        case .custom: "A socket path you enter below"
         }
     }
 }
@@ -508,6 +618,13 @@ private struct LogsSheet: View {
                 }
                 .buttonStyle(.glass)
                 .disabled(text.isEmpty)
+            }
+            ForEach(SSHHints.hints(for: text), id: \.self) { hint in
+                Label(hint, systemImage: "lightbulb")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             ScrollView {
                 Text(text.isEmpty ? "No log output." : text)

@@ -22,10 +22,6 @@ struct FordBarApp: App {
                 .frame(minWidth: 760, minHeight: 520)
         }
         .defaultSize(width: 880, height: 620)
-
-        Settings {
-            SettingsView(model: model)
-        }
     }
 }
 

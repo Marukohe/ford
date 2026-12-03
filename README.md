@@ -182,9 +182,14 @@ If the release notes say the app is not notarized, macOS blocks the first launch
 **System Settings > Privacy & Security > Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/ford.app`.
 
 **SSH agents such as Secretive or 1Password:** apps opened from Finder do not read `~/.zshrc`, so an
-`SSH_AUTH_SOCK` exported there does not reach the app. When the app finds Secretive or 1Password, it asks once whether
-to use it; you can change this later in **Settings (⌘,) > SSH Agent**. Alternatively, set `IdentityAgent` in
+`SSH_AUTH_SOCK` exported there does not reach the app. Choose the agent for each rule under **SSH agent** in the rule
+editor: Default, a detected Secretive or 1Password agent, or a custom socket. Alternatively, set `IdentityAgent` in
 `~/.ssh/config`, which every SSH client honors.
+
+If the logs show `Load key ".../Library/Containers/...": Operation not permitted`, macOS stopped ssh started by the
+app from reading another app's data. This happens, for example, when `IdentityFile` points at a Secretive public key
+inside its container. Terminal apps have their own permission for this. Copy the `.pub` file into `~/.ssh` and point
+`IdentityFile` at the copy, or allow ford under **System Settings > Privacy & Security > Full Disk Access**.
 
 The app includes its own copy of the `ford` CLI for its own use; it does not add `ford` to your PATH. Install the
 command line separately with the installer above. Update the app by downloading a newer DMG; `ford update` updates
