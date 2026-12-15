@@ -4,6 +4,8 @@ Notable changes in each version of ford.
 
 ## [Unreleased]
 
+## [0.5.4]
+
 ### Added
 
 - Forward to another host reachable from the SSH server with `LOCAL:HOST:REMOTE`, for example
