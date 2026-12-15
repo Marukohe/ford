@@ -1,10 +1,22 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fmt, net::Ipv4Addr, str::FromStr};
 
+/// A fixed forward from a local port to `target_host:remote`, resolved and connected from the SSH host.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Mapping {
     pub local: u16,
+    /// Host the SSH server connects to; `None` means 127.0.0.1 on the SSH host itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_host: Option<String>,
     pub remote: u16,
+}
+
+impl Mapping {
+    pub const DEFAULT_TARGET: &str = "127.0.0.1";
+
+    pub fn target(&self) -> &str {
+        self.target_host.as_deref().unwrap_or(Self::DEFAULT_TARGET)
+    }
 }
 
 impl FromStr for Mapping {
@@ -21,9 +33,19 @@ impl FromStr for Mapping {
                 .filter(|p| *p != 0)
                 .ok_or_else(|| "ports must be decimal integers in 1..=65535".into())
         }
-        let (local, remote) = value.split_once(':').unwrap_or((value, value));
+        let parts = value.split(':').collect::<Vec<_>>();
+        let (local, target_host, remote) = match parts.as_slice() {
+            [port_only] => (*port_only, None, *port_only),
+            [local, remote] => (*local, None, *remote),
+            [local, host, remote] => {
+                validate_target(host)?;
+                (*local, Some((*host).to_string()), *remote)
+            }
+            _ => return Err("use PORT, LOCAL:REMOTE, or LOCAL:HOST:REMOTE".into()),
+        };
         Ok(Self {
             local: port(local)?,
+            target_host,
             remote: port(remote)?,
         })
     }
@@ -31,8 +53,29 @@ impl FromStr for Mapping {
 
 impl fmt::Display for Mapping {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.local, self.remote)
+        match &self.target_host {
+            Some(host) => write!(f, "{}:{host}:{}", self.local, self.remote),
+            None => write!(f, "{}:{}", self.local, self.remote),
+        }
     }
+}
+
+/// A forward target as the SSH server will resolve it: a hostname or IPv4 address. It is one element of `-L`, never a
+/// separate argument, but is still restricted so it cannot carry ssh syntax such as `:`, `[`, or whitespace.
+pub fn validate_target(host: &str) -> Result<(), String> {
+    if host.is_empty()
+        || host.len() > 253
+        || host.starts_with(['-', '.'])
+        || !host
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-._".contains(&c))
+    {
+        return Err(
+            "target host must be a hostname or IPv4 address (letters, digits, '.', '-', '_'); IPv6 is not supported"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 pub fn validate_host(host: &str) -> Result<(), String> {
@@ -160,6 +203,7 @@ mod tests {
             "3000".parse::<Mapping>().unwrap(),
             Mapping {
                 local: 3000,
+                target_host: None,
                 remote: 3000
             }
         );
@@ -167,16 +211,54 @@ mod tests {
             "8080:300".parse::<Mapping>().unwrap(),
             Mapping {
                 local: 8080,
+                target_host: None,
                 remote: 300
             }
         );
+        let remote_target = "15900:192.168.50.20:5900".parse::<Mapping>().unwrap();
+        assert_eq!(
+            remote_target,
+            Mapping {
+                local: 15900,
+                target_host: Some("192.168.50.20".into()),
+                remote: 5900
+            }
+        );
+        assert_eq!(remote_target.target(), "192.168.50.20");
+        assert_eq!(remote_target.to_string(), "15900:192.168.50.20:5900");
+        assert_eq!(
+            "8080:db.internal:80"
+                .parse::<Mapping>()
+                .unwrap()
+                .to_string(),
+            "8080:db.internal:80"
+        );
+        assert_eq!("3000".parse::<Mapping>().unwrap().target(), "127.0.0.1");
         assert!(
             format!("{}:{}", u16::MAX, u16::MAX)
                 .parse::<Mapping>()
                 .is_ok()
         );
         for invalid in [
-            "0", "65536", "-1", "+1", "", ":80", "80:", "1:2:3", "1.0", " 80",
+            "0",
+            "65536",
+            "-1",
+            "+1",
+            "",
+            ":80",
+            "80:",
+            "1.0",
+            " 80",
+            "1::3",
+            "1:-oProxyCommand=x:3",
+            "1:.host:3",
+            "1:a b:3",
+            "1:[::1]:3",
+            "1:a:b:3",
+            "1:host:0",
+            "0:host:1",
+            "1:host:",
+            "1:a/b:3",
         ] {
             assert!(invalid.parse::<Mapping>().is_err(), "accepted {invalid:?}");
         }

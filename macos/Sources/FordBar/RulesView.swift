@@ -258,8 +258,9 @@ private struct RuleEditor: View {
             } header: {
                 Text("Forwarding")
             } footer: {
-                Text("Use PORT or LOCAL:REMOTE. Remote targets are 127.0.0.1 on the SSH host. Listeners bind to "
-                    + "127.0.0.1 unless you enter another IPv4 address; 0.0.0.0 exposes them to your network.")
+                Text("Use PORT, LOCAL:REMOTE, or LOCAL:HOST:REMOTE. Without HOST the target is 127.0.0.1 on the SSH "
+                    + "host; HOST, such as 192.168.50.20, is reached from the SSH host. Listeners bind to 127.0.0.1 "
+                    + "unless you enter another IPv4 address; 0.0.0.0 exposes them to your network.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

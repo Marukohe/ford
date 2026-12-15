@@ -4,6 +4,11 @@ Notable changes in each version of ford.
 
 ## [Unreleased]
 
+### Added
+
+- Forward to another host reachable from the SSH server with `LOCAL:HOST:REMOTE`, for example
+  `ford personal 15900:192.168.50.20:5900`, as with `ssh -L`. The Mac app's rule editor accepts the same form.
+
 ### Fixed
 
 - Fix ssh staying blocked from a Secretive key after Full Disk Access is switched on. When the Mac app first read

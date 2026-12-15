@@ -1241,6 +1241,34 @@ fn foreground_interrupt_cancels_retry_backoff() {
 }
 
 #[test]
+fn mapping_to_another_host_reaches_ssh_and_listings() {
+    let f = Fixture::new();
+    let output = f.ok(&["personal", "15900:192.168.50.20:5900", "--name", "vnc"]);
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        text.contains("Requested: 127.0.0.1:15900 -> personal:192.168.50.20:5900"),
+        "{text}"
+    );
+    wait_for(|| f.root.path().join("args").exists());
+    let args = fs::read_to_string(f.root.path().join("args")).unwrap();
+    assert!(
+        args.contains("-L\n127.0.0.1:15900:192.168.50.20:5900\n"),
+        "{args}"
+    );
+    let session = f.session("vnc");
+    assert_eq!(
+        session["mappings"],
+        serde_json::json!([{"local": 15900, "target_host": "192.168.50.20", "remote": 5900}])
+    );
+    let listing = f.ok(&["list"]);
+    assert!(String::from_utf8_lossy(&listing.stdout).contains("15900:192.168.50.20:5900"));
+    for invalid in ["1:-oProxyCommand=x:2", "1:a b:2", "1:[::1]:2", "1:host:2:3"] {
+        let rejected = f.output(&["personal", invalid, "--name", "bad"]);
+        assert!(!rejected.status.success(), "accepted {invalid:?}");
+    }
+}
+
+#[test]
 fn socks_arguments_and_groups_preserve_direction_and_lifecycle() {
     let f = Fixture::new();
     let output = f.ok(&[

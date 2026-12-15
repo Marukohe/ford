@@ -106,6 +106,7 @@ pub struct Check {
 #[derive(Args)]
 pub struct Open {
     pub host: String,
+    /// PORT, LOCAL:REMOTE, or LOCAL:HOST:REMOTE; HOST is reached from the SSH host (default 127.0.0.1 there)
     #[arg(num_args = 0..)]
     pub ports: Vec<Mapping>,
     /// IPv4 address for local listeners (default 127.0.0.1, use 0.0.0.0 for all IPv4 interfaces)

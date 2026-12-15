@@ -182,8 +182,11 @@ pub fn print_session(session: &Session) {
     let bind = session.bind_address();
     for mapping in &session.mappings {
         println!(
-            "Requested: {bind}:{} -> {}:127.0.0.1:{}",
-            mapping.local, session.host, mapping.remote
+            "Requested: {bind}:{} -> {}:{}:{}",
+            mapping.local,
+            session.host,
+            mapping.target(),
+            mapping.remote
         );
     }
     for port in &session.socks {

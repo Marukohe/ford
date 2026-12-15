@@ -111,15 +111,20 @@ ford update
 ford update --check
 ```
 
-Creation syntax: `ford <HOST> [PORT|LOCAL:REMOTE...] [--socks PORT] [--reverse-socks PORT] [--jump HOST]`
-`[--bind IPV4] [--name NAME] [--retry[=N]] [--foreground]`. At least one fixed mapping or SOCKS listener is required.
-The explicit form is `ford open <HOST> ...`. Reserved names are `open`, `update`, `list`, `close`, `check`, `group`,
-and `logs`.
+Creation syntax: `ford <HOST> [PORT|LOCAL:REMOTE|LOCAL:TARGET:REMOTE...] [--socks PORT] [--reverse-socks PORT]`
+`[--jump HOST] [--bind IPV4] [--name NAME] [--retry[=N]] [--foreground]`. At least one fixed mapping or SOCKS
+listener is required. The explicit form is `ford open <HOST> ...`. Reserved names are `open`, `update`, `list`,
+`close`, `check`, `group`, and `logs`.
 For an SSH alias with a reserved name, use the explicit form, such as `ford open list 3000`.
 
 - `HOST` accepts SSH configuration aliases, hostnames, IPv4 addresses, and `user@host`. Use an SSH configuration alias
   for IPv6 destinations in the first release to avoid introducing additional address syntax.
-- `PORT` means `PORT:PORT`. The remote target address for every mapping is fixed to `127.0.0.1` on the remote machine.
+- `PORT` means `PORT:PORT`. Without a target, a mapping connects to `127.0.0.1` on the remote machine.
+  `LOCAL:TARGET:REMOTE` connects to `TARGET:REMOTE` from the SSH host, which resolves `TARGET`, as `ssh -L` does.
+  `TARGET` is a hostname or IPv4 address of ASCII letters, digits, `.`, `-`, and `_`, at most 253 bytes, not starting
+  with `-` or `.`. It travels inside the single `-L` argument, but `:`, brackets, and whitespace are still rejected,
+  so IPv6 targets are not supported. Session state and saved groups store it in an optional per-mapping
+  `target_host` field; records without it use `127.0.0.1`. SSH encrypts traffic only up to the SSH host.
 - `--bind IPV4` sets the address for all fixed mappings and local SOCKS listeners in the session. The default is
   `127.0.0.1`. `0.0.0.0` listens on all local IPv4 interfaces. Only sessions with a local listener accept this option.
   Session state and saved groups store non-default binds in an optional `bind` field. Older records use loopback.
@@ -181,6 +186,9 @@ ssh -N -T \
   -L 127.0.0.1:8080:127.0.0.1:300 \
   -- devbox
 ```
+
+A mapping with a target, such as `15900:192.168.50.20:5900`, changes only its forward to
+`-L 127.0.0.1:15900:192.168.50.20:5900`.
 
 This shell representation is for review only. Execute an argument array without a shell. Pass the host as a separate
 final argument. Reject hosts beginning with `-` or containing whitespace or control characters, and do not append a
@@ -524,7 +532,7 @@ anonymous mappings; different groups can launch independently and ordinary SSH b
   - Scope: Local and reverse SOCKS forwarding, application updates, and static musl releases
   - Requirements: Distinguish listener sides and egress, keep checks truthful, and document remote bind policy
 - **Stage: Future options**
-  - Scope: Optional `--open`, remote target address, local bind options, and periodic checks
+  - Scope: Optional `--open` and periodic checks (remote target hosts and local bind options are implemented)
   - Requirements: Define exposure boundaries and health policies before implementation
 - **Stage: Later**
   - Scope: Abnormal session recovery and history cleanup
@@ -685,8 +693,8 @@ in a terminal and vice versa. The terminal CLI remains a complete, independent i
   the alternative that needs no permission, a copyable `cp` command for moving the public key into `~/.ssh`; the user
   then edits `IdentityFile`, since the app never edits the SSH configuration. Files the check cannot see, for example
   from `Match exec`, still fail in ssh, and logs keep the hint beside ssh's unchanged diagnostic.
-- **Validation:** The editor mirrors ford's host, jump, name, port, and bind rules for early feedback; ford validates
-  again on open. ford's stderr is shown verbatim on failure.
+- **Validation:** The editor mirrors ford's host, jump, name, port, target host, and bind rules for early feedback;
+  ford validates again on open. ford's stderr is shown verbatim on failure.
 - **State display:** The app polls `ford list --all --json` every 5 seconds and on demand. It shows ford's lifecycle
   states, describing `running` as "SSH process alive; forwarding unverified". It never reports a service as ready.
   A failed or timed-out `list` is shown as an error rather than as closed sessions.

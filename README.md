@@ -69,7 +69,8 @@ Download and verification failures leave the existing binary in place. Current o
 
 ## Forward ports
 
-Use `LOCAL:REMOTE`, or a single number for the same port on both machines:
+Use `LOCAL:REMOTE`, or a single number for the same port on both machines. Add a host in the middle,
+`LOCAL:HOST:REMOTE`, to reach another machine that the SSH host can connect to:
 
 ```bash
 ford devbox 3000                              # localhost:3000 -> devbox:3000
@@ -77,9 +78,12 @@ ford devbox 8080:3000 --name web               # localhost:8080 -> devbox:3000
 ford devbox 3000 5173 8080:8000 --name dev      # Several ports, one session
 ford internal 8080:3000 --jump bastion         # SSH through bastion into internal
 ford devbox 8080:3000 --bind 0.0.0.0 --name lan-web  # Listen on all local IPv4 interfaces
+ford personal 15900:192.168.50.20:5900 --name vnc   # localhost:15900 -> 192.168.50.20:5900 via personal
 ```
 
-Fixed mappings connect to `127.0.0.1` on the remote machine. Local listeners default to `127.0.0.1`.
+Fixed mappings connect to `127.0.0.1` on the remote machine unless they name a target host. The SSH host resolves
+and connects to that host, as with `ssh -L`; the hop from the SSH host to the target is not encrypted by SSH.
+Local listeners default to `127.0.0.1`.
 Use `--bind 0.0.0.0` to listen on all local IPv4 interfaces, or pass a specific local IPv4 address. Other devices
 connect using your machine's IP and the local port, subject to your firewall. This option applies to all fixed
 mappings and local SOCKS listeners in the session. Saved groups retain the bind address.

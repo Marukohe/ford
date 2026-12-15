@@ -45,7 +45,12 @@ pub fn arguments(session: &Session, supports_fork: bool) -> Vec<String> {
     for mapping in &session.mappings {
         args.extend([
             "-L".into(),
-            format!("{bind}:{}:127.0.0.1:{}", mapping.local, mapping.remote),
+            format!(
+                "{bind}:{}:{}:{}",
+                mapping.local,
+                mapping.target(),
+                mapping.remote
+            ),
         ]);
     }
     for port in &session.socks {

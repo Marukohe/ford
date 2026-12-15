@@ -273,6 +273,15 @@ Host *
             wait_for(lambda: released(local), "configured backgrounding port release")
             check("SSH stays owned in the foreground when configuration requests backgrounding")
 
+            local = free_port()
+            ford("good", f"{local}:localhost:{target}", "--name", "named-target")
+            wait_for(lambda: fetch(local) == PAYLOAD, "forwarding to a target host named on the SSH host")
+            assert state("named-target")["mappings"] == [{"local": local, "target_host": "localhost", "remote": target}]
+            assert f"{local}:localhost:{target}" in ford("list").stdout
+            ford("close", "named-target")
+            wait_for(lambda: released(local), "named target port release")
+            check("LOCAL:HOST:REMOTE forwards to a host resolved by the SSH server")
+
             if sys.platform.startswith("linux"):
                 other = "127.0.0.2"
                 local, proxy = free_port(), free_port()

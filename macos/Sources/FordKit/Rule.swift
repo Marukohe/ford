@@ -1,18 +1,30 @@
 import Foundation
 
-/// One fixed forward: local listener port to remote `127.0.0.1` port on the SSH host.
+/// One fixed forward: local listener port to `targetHost:remote`, connected from the SSH host. Without a target host
+/// that is `127.0.0.1` on the SSH host itself.
 public struct PortMapping: Codable, Hashable, Sendable {
     public var local: UInt16
+    public var targetHost: String?
     public var remote: UInt16
 
-    public init(local: UInt16, remote: UInt16) {
+    public init(local: UInt16, targetHost: String? = nil, remote: UInt16) {
         self.local = local
+        self.targetHost = targetHost
         self.remote = remote
     }
 
-    /// The `ford` argument form: `PORT` when both sides match, otherwise `LOCAL:REMOTE`.
+    /// The `ford` argument form: `PORT` when both sides match, `LOCAL:REMOTE`, or `LOCAL:HOST:REMOTE`.
     public var argument: String {
-        local == remote ? "\(local)" : "\(local):\(remote)"
+        if let targetHost { return "\(local):\(targetHost):\(remote)" }
+        return local == remote ? "\(local)" : "\(local):\(remote)"
+    }
+
+    /// Mirrors ford: a hostname or IPv4 address of letters, digits, '.', '-', and '_', not starting with '-' or '.'.
+    public static func isValidTarget(_ host: String) -> Bool {
+        !host.isEmpty && host.utf8.count <= 253 && !host.hasPrefix("-") && !host.hasPrefix(".")
+            && host.unicodeScalars.allSatisfy {
+                $0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0) || "-._".unicodeScalars.contains($0))
+            }
     }
 }
 
@@ -76,6 +88,9 @@ public struct Rule: Codable, Hashable, Identifiable, Sendable {
         }
         if let jump, !Self.isValidJump(jump) {
             throw RuleError("Jump host must be an SSH alias, hostname, IPv4 address, or user@host[:port].")
+        }
+        if let target = mappings.compactMap(\.targetHost).first(where: { !PortMapping.isValidTarget($0) }) {
+            throw RuleError("Invalid target host \"\(target)\"; use a hostname or IPv4 address.")
         }
         if mappings.isEmpty && socks.isEmpty && reverseSocks.isEmpty {
             throw RuleError("Add at least one port mapping or SOCKS port.")
@@ -153,10 +168,17 @@ public enum RuleText {
     public static func mappings(_ text: String) throws(RuleError) -> [PortMapping] {
         try tokens(text).map { token throws(RuleError) in
             let sides = token.split(separator: ":", omittingEmptySubsequences: false)
-            guard sides.count <= 2 else { throw RuleError("Invalid mapping \"\(token)\"; use PORT or LOCAL:REMOTE.") }
+            guard sides.count <= 3 else {
+                throw RuleError("Invalid mapping \"\(token)\"; use PORT, LOCAL:REMOTE, or LOCAL:HOST:REMOTE.")
+            }
             let local = try port(String(sides[0]))
-            let remote = sides.count == 2 ? try port(String(sides[1])) : local
-            return PortMapping(local: local, remote: remote)
+            let remote = sides.count >= 2 ? try port(String(sides[sides.count - 1])) : local
+            guard sides.count == 3 else { return PortMapping(local: local, remote: remote) }
+            let host = String(sides[1])
+            guard PortMapping.isValidTarget(host) else {
+                throw RuleError("Invalid target host \"\(host)\"; use a hostname or IPv4 address.")
+            }
+            return PortMapping(local: local, targetHost: host, remote: remote)
         }
     }
 

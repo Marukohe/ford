@@ -62,9 +62,35 @@ final class RuleTests: XCTestCase {
         XCTAssertEqual(try RuleText.mappings("3000, 8080:80"), [.init(local: 3000, remote: 3000),
                                                                .init(local: 8080, remote: 80)])
         XCTAssertEqual(try RuleText.ports(" 1080 1081 "), [1080, 1081])
-        for text in ["0", "65536", "1:2:3", "a", ":80", "+80"] {
+        let remoteTarget = try RuleText.mappings("15900:192.168.50.20:5900")
+        XCTAssertEqual(remoteTarget, [.init(local: 15900, targetHost: "192.168.50.20", remote: 5900)])
+        XCTAssertEqual(RuleText.format(remoteTarget), "15900:192.168.50.20:5900")
+        for text in ["0", "65536", "a", ":80", "+80", "1:-oProxyCommand=x:2", "1:.a:2", "1:a:b:2", "1:host:0",
+                     "1:é:2", "1::2"] {
             XCTAssertThrowsError(try RuleText.mappings(text), text)
         }
+    }
+
+    func testTargetHostReachesFordArgumentsAndSessions() throws {
+        let mapping = PortMapping(local: 15900, targetHost: "192.168.50.20", remote: 5900)
+        let rule = Rule(name: "vnc", host: "personal", mappings: [mapping])
+        XCTAssertNoThrow(try rule.validate())
+        XCTAssertTrue(rule.openArguments.contains("15900:192.168.50.20:5900"), "\(rule.openArguments)")
+        let json = """
+        [{"id":"0123456789abcdef","name":"vnc","host":"personal",
+          "mappings":[{"local":15900,"target_host":"192.168.50.20","remote":5900}],"state":"running",
+          "created_at":10,"cleanup_complete":false,"forwarding":"unverified","target":"unverified"}]
+        """
+        let session = try XCTUnwrap(Session.decodeList(Data(json.utf8)).first)
+        XCTAssertEqual(session.mappings, [mapping])
+        XCTAssertTrue(session.matches(rule))
+        let stored = try JSONDecoder().decode(Rule.self, from: JSONEncoder().encode(rule))
+        XCTAssertEqual(stored.mappings, [mapping])
+        let old = try JSONDecoder().decode(PortMapping.self, from: Data(#"{"local":1,"remote":2}"#.utf8))
+        XCTAssertNil(old.targetHost, "rules saved by earlier versions still load")
+        var invalid = rule
+        invalid.mappings = [PortMapping(local: 1, targetHost: "a b", remote: 2)]
+        XCTAssertThrowsError(try invalid.validate())
     }
 }
 
