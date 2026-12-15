@@ -669,15 +669,22 @@ in a terminal and vice versa. The terminal CLI remains a complete, independent i
   one app-wide choice; it is copied to rules without an agent on first launch and then removed.
 - **Blocked container reads:** macOS protects other apps' containers, and ssh started by the app is attributed to the
   app rather than to a terminal (observed in TCC logs on macOS 27). Before `ford open`, the app runs `ssh -G` for the
-  host and jump host with the rule's environment and opens each `IdentityFile` and `CertificateFile` that lies in
-  `~/Library/Containers` or `~/Library/Group Containers`. If macOS can ask, that read is what asks. For this ad hoc
-  signed app, macOS 27 records a denial without a dialog ("does not allow prompting"), so the app shows its own
-  request instead of starting ssh: Allow Access opens Full Disk Access and reveals ford in Finder, and Try Again
-  checks the files again and then opens the rule. The menu clears the request quietly once access works. An ad hoc
-  grant is tied to the build, so it can be needed again after an update. The rule editor also offers the alternative
-  that needs no permission, a copyable `cp` command for moving the public key into `~/.ssh`; the user then edits
-  `IdentityFile`, since the app never edits the SSH configuration. Files the check cannot see, for example from
-  `Match exec`, still fail in ssh, and logs keep the hint beside ssh's unchanged diagnostic.
+  host and jump host with the rule's environment and collects each `IdentityFile` and `CertificateFile` that lies in
+  `~/Library/Containers` or `~/Library/Group Containers`. For this ad hoc signed app, macOS 27 cannot ask the user
+  ("does not allow prompting") and records a refusal instead, and a recorded refusal kept blocking the app after Full
+  Disk Access was switched on, through several relaunches, until `tccutil reset All` for the app and a new grant
+  (observed on a user's Mac). So the app first checks whether it has Full Disk Access, by opening, not reading, the
+  system TCC database, which only such processes may open. Without it, the app does not open the files and asks for
+  Full Disk Access; Try Again checks again, and after a failed retry the request offers Reopen ford. With it, the app
+  opens each file: if one is still refused, the request explains the recorded refusal and offers Reset Permissions,
+  which runs `/usr/bin/tccutil reset All <bundle id>` and then asks the user to add ford to Full Disk Access again
+  and reopen it; nothing is opened in between. If Full Disk Access cannot be determined, the app opens the files as
+  before. Reopen ford records the rule, starts a new instance, and quits; the new instance opens that rule once.
+  Supervisors keep their sessions across the relaunch. The menu updates or clears the request quietly once access
+  works. An ad hoc grant is tied to the build, so it can be needed again after an update. The rule editor also offers
+  the alternative that needs no permission, a copyable `cp` command for moving the public key into `~/.ssh`; the user
+  then edits `IdentityFile`, since the app never edits the SSH configuration. Files the check cannot see, for example
+  from `Match exec`, still fail in ssh, and logs keep the hint beside ssh's unchanged diagnostic.
 - **Validation:** The editor mirrors ford's host, jump, name, port, and bind rules for early feedback; ford validates
   again on open. ford's stderr is shown verbatim on failure.
 - **State display:** The app polls `ford list --all --json` every 5 seconds and on demand. It shows ford's lifecycle

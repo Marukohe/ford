@@ -686,5 +686,15 @@ final class ContainerAccessTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: key.path)
         XCTAssertFalse(ContainerAccess.canRead(key.path), "a file ssh cannot open is reported")
         XCTAssertTrue(ContainerAccess.canRead(root.appending(path: "missing.pub").path), "ssh skips missing files")
+        XCTAssertNil(ContainerAccess.permits(root.appending(path: "missing.pub").path),
+                     "a missing file says nothing about permission")
+    }
+
+    func testFullDiskAccessProbeMatchesTheSystemDatabase() throws {
+        let database = "/Library/Application Support/com.apple.TCC/TCC.db"
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: database), "no system TCC database")
+        // The file is readable by everyone in POSIX terms, so only Full Disk Access decides. The test runner may or
+        // may not have it; the probe must give a definite answer either way.
+        XCTAssertNotNil(ContainerAccess.hasFullDiskAccess())
     }
 }

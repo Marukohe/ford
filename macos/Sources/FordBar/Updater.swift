@@ -86,19 +86,10 @@ final class Updater {
         if !isBusy { phase = .idle }
     }
 
-    /// Starts the new app, then quits this one. Sessions belong to their supervisors and keep running.
     private func relaunch(_ app: URL, version: String) {
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: app, configuration: configuration) { _, error in
-            Task { @MainActor in
-                if let error {
-                    self.phase = .failed("ford \(version) is installed but did not start: "
-                        + "\(error.localizedDescription) Quit ford and open it again.")
-                } else {
-                    NSApp.terminate(nil)
-                }
-            }
+        Relaunch.start(app) { error in
+            self.phase = .failed("ford \(version) is installed but did not start: "
+                + "\(error.localizedDescription) Quit ford and open it again.")
         }
     }
 }

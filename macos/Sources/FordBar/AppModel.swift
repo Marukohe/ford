@@ -26,8 +26,22 @@ final class AppModel {
         let ruleName: String
         let owner: String
         let files: [String]
-        /// Set after Try Again finds the files still blocked.
-        var stillBlocked = false
+        var state: AccessState
+        /// Set when Try Again, or a reopen, finds the same problem.
+        var retried = false
+        /// Set when resetting ford's permissions failed.
+        var resetError: String?
+    }
+
+    enum AccessState: Equatable {
+        /// ford lacks Full Disk Access. The files were not opened, so macOS records no refusal for this attempt.
+        case needsFullDiskAccess
+        /// ford has Full Disk Access, yet the files stay blocked: macOS keeps a refusal recorded before the grant.
+        case refusedEarlier
+        /// ford reset its permissions and waits for the user to allow it again and reopen it. Nothing is opened.
+        case resetDone
+        /// Full Disk Access could not be checked, and the files are blocked.
+        case blocked
     }
 
     private(set) var accessIssue: AccessIssue?
@@ -69,7 +83,9 @@ final class AppModel {
         }
         actionError = storeError
         migrateAppWideAgent()
+        let pendingRule = takeRuleToOpenAfterReopen()
         poller = Task { [weak self] in
+            if let pendingRule { await self?.openAfterReopen(pendingRule) }
             if let cli = self?.cli { self?.version = try? await cli.version() }
             while !Task.isCancelled {
                 await self?.refresh()
@@ -214,10 +230,10 @@ final class AppModel {
         let key = rule.id.uuidString
         busy.insert(key)
         defer { busy.remove(key) }
-        let blocked = await blockedFiles(for: rule)
-        if let first = blocked.first {
+        let files = await containerFiles(for: rule)
+        if let first = files.first, let state = await Self.accessState(files) {
             let owner = ContainerAccess.owner(of: first, home: Self.home) ?? "another app"
-            accessIssue = AccessIssue(ruleID: rule.id, ruleName: rule.name, owner: owner, files: blocked)
+            accessIssue = AccessIssue(ruleID: rule.id, ruleName: rule.name, owner: owner, files: files, state: state)
             ruleErrors[rule.id] = "ford needs permission to read \(owner) data that ssh uses. See Allow Access."
             return false
         }
@@ -255,9 +271,9 @@ final class AppModel {
 
     private static let home = FileManager.default.homeDirectoryForCurrentUser
 
-    /// Container files named by the SSH configuration for the rule's host and jump host that this app cannot read.
+    /// Container files named by the SSH configuration for the rule's host and jump host. They are not opened here.
     /// If `ssh -G` itself fails, nothing is reported here and ford shows ssh's own error.
-    private func blockedFiles(for rule: Rule) async -> [String] {
+    private func containerFiles(for rule: Rule) async -> [String] {
         let ssh = URL(fileURLWithPath: "/usr/bin/ssh")
         let environment = rule.environment(base: ProcessInfo.processInfo.environment)
         var queries = [ContainerAccess.sshConfigArguments(host: rule.host)]
@@ -272,29 +288,96 @@ final class AppModel {
                 files.append(file)
             }
         }
-        return await Self.unreadable(files)
+        return files
     }
 
-    /// Off the main thread: when macOS can ask the user, the read waits for the answer.
-    private nonisolated static func unreadable(_ files: [String]) async -> [String] {
-        await Task.detached { files.filter { !ContainerAccess.canRead($0) } }.value
+    /// Why ssh could not read `files`, or `nil` when it can.
+    ///
+    /// Without Full Disk Access the files are not opened: for this unsigned app macOS cannot ask, so an attempt would
+    /// only record a refusal, and a recorded refusal keeps blocking ford after Full Disk Access is switched on. Runs
+    /// off the main thread.
+    private nonisolated static func accessState(_ files: [String]) async -> AccessState? {
+        await Task.detached { () -> AccessState? in
+            switch ContainerAccess.hasFullDiskAccess() {
+            case false: .needsFullDiskAccess
+            case true: files.allSatisfy(ContainerAccess.canRead) ? nil : .refusedEarlier
+            case nil: files.allSatisfy(ContainerAccess.canRead) ? nil : .blocked
+            }
+        }.value
     }
 
-    /// Checks the blocked files again, and opens the rule once they are readable.
+    /// Checks again, and opens the rule once ssh can read its files.
     func retryAccess() async {
-        guard let issue = accessIssue else { return }
-        if await Self.unreadable(issue.files).isEmpty {
+        guard let issue = accessIssue, issue.state != .resetDone else { return }
+        if let state = await Self.accessState(issue.files) {
+            guard accessIssue?.ruleID == issue.ruleID else { return }
+            accessIssue?.state = state
+            accessIssue?.retried = true
+        } else {
             accessIssue = nil
             if let rule = rules.first(where: { $0.id == issue.ruleID }) { await open(rule) }
-        } else {
-            accessIssue?.stillBlocked = true
         }
     }
 
-    /// Clears the request quietly if access was granted meanwhile, for example while the menu was closed.
-    func recheckAccess() async {
+    /// Clears macOS's privacy decisions for ford, including the recorded refusal. Full Disk Access must then be
+    /// switched on again, and ford reopened.
+    func resetPermissions() async {
+        guard let issue = accessIssue, let bundleID = Bundle.main.bundleIdentifier else { return }
+        let tccutil = URL(fileURLWithPath: "/usr/bin/tccutil")
+        var failure: String?
+        do {
+            let result = try await Subprocess.run(tccutil, ["reset", "All", bundleID], timeout: 10)
+            if !result.succeeded {
+                let text = (result.stderr + result.stdout).trimmingCharacters(in: .whitespacesAndNewlines)
+                failure = text.isEmpty ? "tccutil exited with status \(result.status)" : text
+            }
+        } catch {
+            failure = error.localizedDescription
+        }
+        guard accessIssue?.ruleID == issue.ruleID else { return }
+        if let failure {
+            accessIssue?.resetError = failure
+        } else {
+            accessIssue?.state = .resetDone
+            accessIssue?.retried = false
+            accessIssue?.resetError = nil
+        }
+    }
+
+    private static let reopenRuleKey = "openRuleAfterReopen"
+
+    /// Quits and starts ford again so permission changes apply, then opens the rule once more.
+    func reopenForAccess() {
         guard let issue = accessIssue else { return }
-        if await Self.unreadable(issue.files).isEmpty, accessIssue == issue {
+        UserDefaults.standard.set(issue.ruleID.uuidString, forKey: Self.reopenRuleKey)
+        Relaunch.start { error in
+            UserDefaults.standard.removeObject(forKey: Self.reopenRuleKey)
+            self.actionError = "Could not reopen ford: \(error.localizedDescription) Quit ford and open it again."
+        }
+    }
+
+    /// The rule a reopen for access left to retry. Read once, so a failure does not repeat on every launch.
+    private func takeRuleToOpenAfterReopen() -> UUID? {
+        let defaults = UserDefaults.standard
+        defer { defaults.removeObject(forKey: Self.reopenRuleKey) }
+        return defaults.string(forKey: Self.reopenRuleKey).flatMap(UUID.init(uuidString:))
+    }
+
+    private func openAfterReopen(_ id: UUID) async {
+        await refresh()
+        guard let rule = rules.first(where: { $0.id == id }), session(for: rule) == nil else { return }
+        await open(rule)
+        if accessIssue?.ruleID == id { accessIssue?.retried = true }
+    }
+
+    /// Updates the request quietly, for example after access was granted while the menu was closed.
+    func recheckAccess() async {
+        guard let issue = accessIssue, issue.state != .resetDone else { return }
+        let state = await Self.accessState(issue.files)
+        guard accessIssue?.ruleID == issue.ruleID, accessIssue?.state != .resetDone else { return }
+        if let state {
+            accessIssue?.state = state
+        } else {
             accessIssue = nil
             ruleErrors[issue.ruleID] = nil
         }

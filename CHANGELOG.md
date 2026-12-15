@@ -4,6 +4,14 @@ Notable changes in each version of ford.
 
 ## [Unreleased]
 
+### Fixed
+
+- Fix ssh staying blocked from a Secretive key after Full Disk Access is switched on. When the Mac app first read
+  the key without Full Disk Access, macOS recorded a refusal that kept applying after the grant. The app now checks
+  for Full Disk Access before touching such files, so no refusal is recorded. If one was recorded earlier, the request
+  offers Reset Permissions, which clears ford's privacy settings with `tccutil`, and Reopen ford, which reopens the app
+  and retries the rule. Sessions keep running.
+
 ## [0.5.3]
 
 ### Changed

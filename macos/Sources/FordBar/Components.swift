@@ -231,22 +231,17 @@ struct AccessCard: View {
                 .foregroundStyle(.secondary)
                 .help("Dismiss")
             }
-            Text("ssh for “\(issue.ruleName)” uses \(fileList), which macOS keeps private to \(issue.owner). "
-                + "Turn on ford in Full Disk Access: drag ford into the list or click +, then Try Again.")
+            Text(explanation)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if issue.stillBlocked {
-                Label("Still blocked. Check that ford is switched on in Full Disk Access.",
-                      systemImage: "exclamationmark.triangle.fill")
+            if let warning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                Button("Allow Access…", action: openSettings).buttonStyle(.glassProminent)
-                Button("Try Again") { Task { await model.retryAccess() } }.buttonStyle(.glass)
-            }
-            .controlSize(.small)
+            HStack { buttons }.controlSize(.small)
             if detailed {
                 Divider()
                 Text("Without this permission: copy the public key into ~/.ssh in Terminal, then point "
@@ -263,6 +258,61 @@ struct AccessCard: View {
                 }
                 .buttonStyle(.glass)
                 .controlSize(.small)
+            }
+        }
+    }
+
+    private var canReopen: Bool { Relaunch.isSupported }
+
+    private var explanation: String {
+        let uses = "ssh for “\(issue.ruleName)” uses \(fileList), which macOS keeps private to \(issue.owner)."
+        let reopen = canReopen ? "click Reopen ford" : "quit ford and open it again"
+        switch issue.state {
+        case .needsFullDiskAccess, .blocked:
+            return uses + " Turn on ford in Full Disk Access: drag ford into the list or click +, then Try Again."
+        case .refusedEarlier:
+            return uses + " ford has Full Disk Access, but macOS still refuses because it recorded a refusal before "
+                + "access was on. Reset Permissions clears ford's privacy settings, including that refusal; then "
+                + "turn ford on in Full Disk Access again."
+        case .resetDone:
+            return "ford's privacy settings are reset. In Full Disk Access, remove ford with − if it is listed, add "
+                + "it again with +, switch it on, then \(reopen). ford then opens “\(issue.ruleName)” again."
+        }
+    }
+
+    private var warning: String? {
+        if let error = issue.resetError { return "Reset failed: \(error)" }
+        guard issue.retried else { return nil }
+        switch issue.state {
+        case .needsFullDiskAccess:
+            return "Full Disk Access is not in effect for ford yet. Reopen ford. If it stays like this, remove ford "
+                + "from the list with −, then add it again."
+        case .refusedEarlier:
+            return "Still refused. Reset Permissions, then allow ford again."
+        case .blocked:
+            return "Still blocked. Check that ford is switched on in Full Disk Access, then quit ford and open it again."
+        case .resetDone:
+            return nil
+        }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        switch issue.state {
+        case .needsFullDiskAccess where issue.retried && canReopen:
+            Button("Reopen ford") { model.reopenForAccess() }.buttonStyle(.glassProminent)
+            Button("Allow Access…", action: openSettings).buttonStyle(.glass)
+        case .needsFullDiskAccess, .blocked:
+            Button("Allow Access…", action: openSettings).buttonStyle(.glassProminent)
+            Button("Try Again") { Task { await model.retryAccess() } }.buttonStyle(.glass)
+        case .refusedEarlier:
+            if canReopen {
+                Button("Reset Permissions") { Task { await model.resetPermissions() } }.buttonStyle(.glassProminent)
+            }
+            Button("Try Again") { Task { await model.retryAccess() } }.buttonStyle(.glass)
+        case .resetDone:
+            Button("Allow Access…", action: openSettings).buttonStyle(.glass)
+            if canReopen {
+                Button("Reopen ford") { model.reopenForAccess() }.buttonStyle(.glassProminent)
             }
         }
     }

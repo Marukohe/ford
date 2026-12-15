@@ -49,12 +49,25 @@ public enum ContainerAccess {
     /// Opens `path` for reading, as ssh will. Missing files are fine (ssh skips them); a permission error is not.
     /// When macOS can ask the user, this call is what asks.
     public static func canRead(_ path: String) -> Bool {
+        permits(path) ?? true
+    }
+
+    /// Whether this process has Full Disk Access, or `nil` when that cannot be told.
+    ///
+    /// macOS lets only processes with Full Disk Access open the system TCC database. The file is opened and closed,
+    /// never read. A grant made while the app runs often takes effect only after the app reopens, which this shows.
+    public static func hasFullDiskAccess() -> Bool? {
+        permits("/Library/Application Support/com.apple.TCC/TCC.db")
+    }
+
+    /// `true` if `path` opens for reading, `false` on a permission error, `nil` for any other error.
+    static func permits(_ path: String) -> Bool? {
         let fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
         if fd >= 0 {
             close(fd)
             return true
         }
-        return errno != EPERM && errno != EACCES
+        return errno == EPERM || errno == EACCES ? false : nil
     }
 
     /// A shell command the user can run in a terminal, which has its own access, to copy a public key into ~/.ssh.
