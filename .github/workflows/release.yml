@@ -127,6 +127,8 @@ jobs:
         run: |
           keychain="$RUNNER_TEMP/self-signed.keychain-db"
           identity=$(sh scripts/import-signing-certificate.sh "$keychain")
+          # codesign on macOS 26 finds an identity only in the search list, even with --keychain.
+          security list-keychains -d user -s "$keychain" login.keychain-db
           echo "FORD_CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
           echo "FORD_CODESIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
       - name: Build and package the app
