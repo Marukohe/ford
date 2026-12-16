@@ -97,7 +97,7 @@ jobs:
       notarized: ${{ steps.notarize.outputs.notarized }}
     env:
       RELEASE_TAG: ${{ github.ref_name }}
-      # Optional. Without these secrets the app is signed ad hoc and the release notes say it is not notarized.
+      # Optional. Without it the app is signed with the project's self-signed certificate and is not notarized.
       DEVELOPER_ID_P12: ${{ secrets.MACOS_DEVELOPER_ID_P12 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -119,6 +119,16 @@ jobs:
           rm -f "$RUNNER_TEMP/developer-id.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" login.keychain-db
+      - name: Import the self-signed release certificate
+        if: env.DEVELOPER_ID_P12 == ''
+        env:
+          P12_BASE64: ${{ secrets.MACOS_SELF_SIGNED_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SELF_SIGNED_P12_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/self-signed.keychain-db"
+          identity=$(sh scripts/import-signing-certificate.sh "$keychain")
+          echo "FORD_CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "FORD_CODESIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
       - name: Build and package the app
         env:
           SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
@@ -129,6 +139,11 @@ jobs:
             set -- --sign "$SIGNING_IDENTITY"
           fi
           sh scripts/build-macos-app.sh
+          if [ -z "$DEVELOPER_ID_P12" ]; then
+            # Every release must satisfy this requirement, or macOS drops the privacy permissions users granted.
+            codesign --verify --strict -R="identifier \"dev.ford.menubar\" and certificate leaf = H\"$FORD_CODESIGN_IDENTITY\"" \
+              target/macos/ford.app
+          fi
           python3 scripts/release.py app-dmg "$RELEASE_TAG" --app target/macos/ford.app --output target/dist "$@"
       - name: Notarize and staple the disk image
         id: notarize
@@ -201,7 +216,7 @@ jobs:
 
           ### macOS app download
 
-          This release's `ford-*-macos-arm64.dmg` is signed ad hoc and not notarized by Apple. After copying ford to
+          This release's `ford-*-macos-arm64.dmg` is self-signed and not notarized by Apple. After copying ford to
           Applications, open it once from System Settings > Privacy & Security > Open Anyway, or run
           `xattr -dr com.apple.quarantine /Applications/ford.app`. Verify the image with `SHA256SUMS` first.
           NOTE

@@ -678,21 +678,22 @@ in a terminal and vice versa. The terminal CLI remains a complete, independent i
 - **Blocked container reads:** macOS protects other apps' containers, and ssh started by the app is attributed to the
   app rather than to a terminal (observed in TCC logs on macOS 27). Before `ford open`, the app runs `ssh -G` for the
   host and jump host with the rule's environment and collects each `IdentityFile` and `CertificateFile` that lies in
-  `~/Library/Containers` or `~/Library/Group Containers`. For this ad hoc signed app, macOS 27 cannot ask the user
+  `~/Library/Containers` or `~/Library/Group Containers`. For an ad hoc signed build, macOS 27 did not ask the user
   ("does not allow prompting") and records a refusal instead, and a recorded refusal kept blocking the app after Full
   Disk Access was switched on, through several relaunches, until `tccutil reset All` for the app and a new grant
   (observed on a user's Mac). So the app first checks whether it has Full Disk Access, by opening, not reading, the
   system TCC database, which only such processes may open. Without it, the app does not open the files and asks for
   Full Disk Access; Try Again checks again, and after a failed retry the request offers Reopen ford. With it, the app
   opens each file: if one is still refused, the request explains the recorded refusal and offers Reset Permissions,
-  which runs `/usr/bin/tccutil reset All <bundle id>` and then asks the user to add ford to Full Disk Access again
-  and reopen it; nothing is opened in between. If Full Disk Access cannot be determined, the app opens the files as
-  before. Reopen ford records the rule, starts a new instance, and quits; the new instance opens that rule once.
-  Supervisors keep their sessions across the relaunch. The menu updates or clears the request quietly once access
-  works. An ad hoc grant is tied to the build, so it can be needed again after an update. The rule editor also offers
-  the alternative that needs no permission, a copyable `cp` command for moving the public key into `~/.ssh`; the user
-  then edits `IdentityFile`, since the app never edits the SSH configuration. Files the check cannot see, for example
-  from `Match exec`, still fail in ssh, and logs keep the hint beside ssh's unchanged diagnostic.
+  which runs `/usr/bin/tccutil reset All <bundle id>` and then asks the user to add ford to Full Disk Access again and
+  reopen it; nothing is opened in between. If Full Disk Access cannot be determined, the app opens the files as before.
+  Reopen ford records the rule, starts a new instance, and quits; the new instance opens that rule once. Supervisors
+  keep their sessions across the relaunch. The menu updates or clears the request quietly once access works. Through
+  0.5.4 releases were signed ad hoc, so macOS tied a grant to one build and dropped it on update. Since 0.5.5 they
+  share a self-signed certificate, which gives every version the same designated requirement. The rule editor also
+  offers the alternative that needs no permission, a copyable `cp` command for moving the public key into `~/.ssh`; the
+  user then edits `IdentityFile`, since the app never edits the SSH configuration. Files the check cannot see, for
+  example from `Match exec`, still fail in ssh, and logs keep the hint beside ssh's unchanged diagnostic.
 - **Validation:** The editor mirrors ford's host, jump, name, port, target host, and bind rules for early feedback;
   ford validates again on open. ford's stderr is shown verbatim on failure.
 - **State display:** The app polls `ford list --all --json` every 5 seconds and on demand. It shows ford's lifecycle
@@ -724,15 +725,15 @@ in a terminal and vice versa. The terminal CLI remains a complete, independent i
 
 `scripts/build-macos-app.sh` builds the release CLI and app for the host architecture and writes `Info.plist` with
 `LSUIElement` (no Dock icon). The app icon is an Icon Composer document, `macos/AppIcon.icon`: a brand-blue gradient
-fill, a translucent water layer, and a glass "crossing" layer (a local port on the near bank and an arc that lands as an
-arrow on the far bank, for ford/forward). `actool` compiles it into `Assets.car` for the layered Liquid Glass icon and
-`AppIcon.icns` as the flat fallback; the release packager requires both. It signs ad hoc by default, or with a Developer
-ID identity and the hardened runtime when `FORD_CODESIGN_IDENTITY` is set. Releases publish
-`ford-vX.Y.Z-macos-arm64.dmg` alongside the CLI archives; see [releasing.md](releasing.md#macos-app-disk-image). The
-image is notarized only when signing secrets are configured; otherwise the release notes say so. Universal (Intel) app
-builds are not provided. The bundled ford is private to the app and is not put on PATH. It must not run `ford update` in
-place, because that would modify the signed bundle; the app updates by replacing the whole bundle from a newer
-image. Requires macOS 26 or later.
+fill, a translucent water layer, and a glass "crossing" layer (a local port on the near bank and an arc that lands as
+an arrow on the far bank, for ford/forward). `actool` compiles it into `Assets.car` for the layered Liquid Glass icon
+and `AppIcon.icns` as the flat fallback; the release packager requires both. It signs ad hoc by default, or with the
+certificate in `FORD_CODESIGN_IDENTITY` and the hardened runtime. Releases use one self-signed certificate. They
+publish `ford-vX.Y.Z-macos-arm64.dmg` alongside the CLI archives; see
+[releasing.md](releasing.md#macos-app-disk-image). The image is notarized only when signing secrets are configured;
+otherwise the release notes say so. Universal (Intel) app builds are not provided. The bundled ford is private to the
+app and is not put on PATH. It must not run `ford update` in place, because that would modify the signed bundle; the
+app updates by replacing the whole bundle from a newer image. Requires macOS 26 or later.
 
 The interface uses the macOS 26 Liquid Glass design: glass is applied to controls (buttons, the header symbol, toolbars,
 and the system sidebar), while rule rows are quiet fill cards so glass is never stacked on the menu's own glass panel.

@@ -245,8 +245,7 @@ struct AccessCard: View {
             if detailed {
                 Divider()
                 Text("Without this permission: copy the public key into ~/.ssh in Terminal, then point "
-                    + "IdentityFile in ~/.ssh/config at the copy. Because this build of ford is not signed by a "
-                    + "registered developer, macOS may ask for the permission again after an update.")
+                    + "IdentityFile in ~/.ssh/config at the copy.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

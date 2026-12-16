@@ -293,7 +293,7 @@ final class AppModel {
 
     /// Why ssh could not read `files`, or `nil` when it can.
     ///
-    /// Without Full Disk Access the files are not opened: for this unsigned app macOS cannot ask, so an attempt would
+    /// Without Full Disk Access the files are not opened: without a Developer ID signature macOS does not ask, so an attempt would
     /// only record a refusal, and a recorded refusal keeps blocking ford after Full Disk Access is switched on. Runs
     /// off the main thread.
     private nonisolated static func accessState(_ files: [String]) async -> AccessState? {

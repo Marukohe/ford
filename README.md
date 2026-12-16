@@ -191,15 +191,16 @@ If the release notes say the app is not notarized, macOS blocks the first launch
 editor: Default, a detected Secretive or 1Password agent, or a custom socket. Alternatively, set `IdentityAgent` in
 `~/.ssh/config`, which every SSH client honors.
 
-If `IdentityFile` points into another app's container, as with a Secretive public key, macOS stops ssh started by the
-app from reading it, even though Terminal can. ford checks before opening such a rule and shows **Allow ford to read
-... data**: **Allow Access…** opens Full Disk Access and shows ford in Finder so you can add it, and **Try Again**
-opens the rule once access works. If Full Disk Access is not in effect yet, the request offers **Reopen ford**. If
-macOS still refuses after access is on, it is keeping a refusal recorded earlier: **Reset Permissions** clears ford's
-privacy settings (`tccutil reset All dev.ford.menubar`); then add ford to Full Disk Access again and reopen it. macOS
-does not show its own dialog for this to an app without a registered developer signature, and may need the permission
-again after an update. To avoid the permission, copy the `.pub` file into `~/.ssh` and point `IdentityFile` at the
-copy; the rule editor can copy the command.
+If `IdentityFile` points into another app's container, as with a Secretive public key, macOS stops ssh started by
+the app from reading it, even though Terminal can. ford checks before opening such a rule and shows **Allow ford
+to read ... data**: **Allow Access…** opens Full Disk Access and shows ford in Finder so you can add it, and **Try
+Again** opens the rule once access works. If Full Disk Access is not in effect yet, the request offers **Reopen
+ford**. If macOS still refuses after access is on, it is keeping a refusal recorded earlier: **Reset Permissions**
+clears ford's privacy settings (`tccutil reset All dev.ford.menubar`); then add ford to Full Disk Access again and
+reopen it. macOS does not show its own dialog for this to an app without a registered developer signature.
+Releases from 0.5.5 on share one signing certificate so that macOS can keep the permission across updates; when
+updating from 0.5.4 or earlier, remove ford from the list with − and add it once more. To avoid the permission,
+copy the `.pub` file into `~/.ssh` and point `IdentityFile` at the copy; the rule editor can copy the command.
 
 The app includes its own copy of the `ford` CLI for its own use; it does not add `ford` to your PATH. Install the
 command line separately with the installer above.

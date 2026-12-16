@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build ford.app: the SwiftUI menu bar app with the ford CLI bundled beside it.
 # Usage: sh scripts/build-macos-app.sh [OUTPUT_DIRECTORY]   (default: target/macos)
-# Environment: FORD_CODESIGN_IDENTITY (default "-", ad hoc)
+# Environment: FORD_CODESIGN_IDENTITY (default "-", ad hoc), FORD_CODESIGN_KEYCHAIN (default: the search list)
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -47,14 +47,16 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-# Sign the nested CLI first, then the bundle. FORD_CODESIGN_IDENTITY selects a Developer ID Application identity
-# with the hardened runtime and a secure timestamp, as notarization requires. The default "-" is an ad-hoc signature
-# for local use only; Gatekeeper blocks ad-hoc apps downloaded from the internet until the user allows them.
+# Sign the nested CLI first, then the bundle. FORD_CODESIGN_IDENTITY selects a certificate, used with the hardened
+# runtime and a secure timestamp, as notarization requires. Releases always use the same certificate, so macOS treats
+# every version as the same app and keeps its privacy permissions. The default "-" is an ad-hoc signature for local
+# use: it identifies only this exact build. Gatekeeper blocks downloaded apps without notarization in either case.
 identity=${FORD_CODESIGN_IDENTITY:--}
 if [ "$identity" = - ]; then
     set -- --force --sign -
 else
     set -- --force --options runtime --timestamp --sign "$identity"
+    if [ -n "${FORD_CODESIGN_KEYCHAIN:-}" ]; then set -- "$@" --keychain "$FORD_CODESIGN_KEYCHAIN"; fi
 fi
 codesign "$@" "$app/Contents/MacOS/ford"
 codesign "$@" "$app"
