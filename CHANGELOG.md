@@ -4,6 +4,14 @@ Notable changes in each version of ford.
 
 ## [Unreleased]
 
+## [0.5.5]
+
+### Changed
+
+- Sign every Mac app release with the same self-signed certificate, so macOS can recognize updates as the same app and
+  keep permissions such as Full Disk Access. Updating to this version changes the signature once: remove ford from
+  Full Disk Access with −, add it again, and reopen ford. The app is still not notarized by Apple.
+
 ## [0.5.4]
 
 ### Added

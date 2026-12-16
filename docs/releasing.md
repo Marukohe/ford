@@ -24,7 +24,7 @@ building release archives.
 
 The `scripts/install.sh` script downloads compiled release archives. It reads the latest release's `SHA256SUMS`
 through GitHub's stable download URL, selects the native target, then downloads that exact version's archive. A
-specific version can be selected with `--version v0.5.4`. It does not use the GitHub API or require Rust on the user's
+specific version can be selected with `--version v0.5.5`. It does not use the GitHub API or require Rust on the user's
 machine. See
 [GitHub's release links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases).
 
@@ -56,26 +56,26 @@ python3 -m unittest discover -s scripts -p 'test_install.py' -v
 For a specific version or installation directory, run the script with options:
 
 ```bash
-sh scripts/install.sh --version v0.5.4 --bin-dir "$HOME/bin"
+sh scripts/install.sh --version v0.5.5 --bin-dir "$HOME/bin"
 ```
 
 ## Publish a Release
 
-`Cargo.toml` and `Cargo.lock` currently identify version 0.5.4. Its release notes are in CHANGELOG.md.
+`Cargo.toml` and `Cargo.lock` currently identify version 0.5.5. Its release notes are in CHANGELOG.md.
 Review that entry, commit any edits, and push the branch before the tag:
 
 ```bash
-python3 scripts/release.py check-version v0.5.4
-python3 scripts/release.py notes v0.5.4 --output target/release-notes.md
+python3 scripts/release.py check-version v0.5.5
+python3 scripts/release.py notes v0.5.5 --output target/release-notes.md
 cat target/release-notes.md
 
 git push origin main
-git tag -a v0.5.4 -m "Release v0.5.4"
-git push origin v0.5.4
+git tag -a v0.5.5 -m "Release v0.5.5"
+git push origin v0.5.5
 ```
 
 Pushing the tag triggers CI, builds, notes, checksums, and publication. A tag must exactly match `v` followed by the
-Cargo package version. Prerelease versions such as `0.5.4-rc.1` are published as prereleases and are not marked latest.
+Cargo package version. Prerelease versions such as `0.5.5-rc.1` are published as prereleases and are not marked latest.
 Do not move an existing published tag to a different commit; prepare a new version instead.
 
 ## Release Assets
@@ -83,13 +83,13 @@ Do not move an existing published tag to a different commit; prepare a new versi
 Each release has six CLI archives, the macOS app disk image, and SHA256SUMS:
 
 ```text
-ford-v0.5.4-x86_64-unknown-linux-gnu.tar.gz
-ford-v0.5.4-aarch64-unknown-linux-gnu.tar.gz
-ford-v0.5.4-x86_64-unknown-linux-musl.tar.gz
-ford-v0.5.4-aarch64-unknown-linux-musl.tar.gz
-ford-v0.5.4-x86_64-apple-darwin.tar.gz
-ford-v0.5.4-aarch64-apple-darwin.tar.gz
-ford-v0.5.4-macos-arm64.dmg
+ford-v0.5.5-x86_64-unknown-linux-gnu.tar.gz
+ford-v0.5.5-aarch64-unknown-linux-gnu.tar.gz
+ford-v0.5.5-x86_64-unknown-linux-musl.tar.gz
+ford-v0.5.5-aarch64-unknown-linux-musl.tar.gz
+ford-v0.5.5-x86_64-apple-darwin.tar.gz
+ford-v0.5.5-aarch64-apple-darwin.tar.gz
+ford-v0.5.5-macos-arm64.dmg
 SHA256SUMS
 ```
 
@@ -117,7 +117,7 @@ sha256sum --check SHA256SUMS
 # macOS equivalent
 shasum -a 256 --check SHA256SUMS
 
-tar -xzf ford-v0.5.4-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf ford-v0.5.5-x86_64-unknown-linux-gnu.tar.gz
 ./ford --version
 ```
 
@@ -134,10 +134,22 @@ The app requires macOS 26, so the image targets Apple silicon only. Intel Macs c
 
 ### Signing and notarization
 
-Without signing secrets, the app is signed ad hoc. The workflow still publishes the image and appends a release note
-explaining how to allow the first launch, because Gatekeeper rejects unnotarized downloads. For a notarized image,
-an Apple Developer Program membership is required. Add these repository secrets
+Releases are signed with the project's self-signed certificate, `macos/signing-certificate.pem`. macOS then identifies
+the app by its bundle identifier and that certificate instead of by the hash of one build, so privacy permissions such
+as Full Disk Access can carry over to the next release. Two repository secrets hold the private key
 (Settings > Secrets and variables > Actions):
+
+- `MACOS_SELF_SIGNED_P12`: base64 of the certificate and private key as `.p12`.
+- `MACOS_SELF_SIGNED_P12_PASSWORD`: the password of that `.p12`.
+
+`scripts/import-signing-certificate.sh` imports them into a temporary keychain and fails if they are missing or do not
+match the committed certificate; the release then stops rather than falling back to an ad hoc signature. Keep an
+offline backup of the key: a lost or replaced key means a new identity, and every user must grant permissions again.
+Anyone holding the key can sign an app that macOS accepts as ford, with the permissions users gave it.
+
+Self-signing does not satisfy Gatekeeper, so the workflow appends a release note explaining how to allow the first
+launch. For a notarized image, an Apple Developer Program membership is required. Switching to it also changes the
+app's identity once. Add these repository secrets, which take precedence over the self-signed certificate:
 
 - `MACOS_DEVELOPER_ID_P12`: base64 of a "Developer ID Application" certificate and private key exported as `.p12`
   (`base64 -i developer-id.p12 | pbcopy`).
@@ -146,17 +158,17 @@ an Apple Developer Program membership is required. Add these repository secrets
 - `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_PASSWORD`: an Apple ID, its team ID, and an app-specific password for
   `notarytool`.
 
-With the certificate present, the job imports it into a temporary keychain. It signs the CLI and app with the hardened
-runtime and a secure timestamp, then signs the image. The image is submitted to Apple's notary service and stapled,
-and the job checks it with `spctl`. Missing notarization secrets, a rejected submission, or a failed check stop the
-release; a signed but unnotarized image is never published as if it were notarized.
+With a Developer ID certificate present, the job imports it into a temporary keychain. It signs the CLI and app with
+the hardened runtime and a secure timestamp, then signs the image. The image is submitted to Apple's notary service
+and stapled, and the job checks it with `spctl`. Missing notarization secrets, a rejected submission, or a failed
+check stop the release; an image signed with a Developer ID is never published without notarization.
 
 Preview the image locally without signing (the tag must match Cargo.toml):
 
 ```bash
 sh scripts/build-macos-app.sh
-python3 scripts/release.py app-dmg v0.5.4 --output target/dist
-hdiutil attach -readonly -nobrowse target/dist/ford-v0.5.4-macos-arm64.dmg
+python3 scripts/release.py app-dmg v0.5.5 --output target/dist
+hdiutil attach -readonly -nobrowse target/dist/ford-v0.5.5-macos-arm64.dmg
 ```
 
 ## Future Release Notes
@@ -177,24 +189,24 @@ Install the same git-cliff version used by CI when preparing the next changelog:
 cargo install git-cliff --version 2.13.0 --locked
 ```
 
-To prepare 0.5.5:
+To prepare 0.5.6:
 
-1. Update `package.version` in Cargo.toml to `0.5.5`.
+1. Update `package.version` in Cargo.toml to `0.5.6`.
 2. Run `cargo check` to update the root package version in Cargo.lock.
 3. Generate only the new entry, preserving previously curated release history:
 
    ```bash
-   git-cliff --config cliff.toml --unreleased --tag v0.5.5 --prepend CHANGELOG.md
+   git-cliff --config cliff.toml --unreleased --tag v0.5.6 --prepend CHANGELOG.md
    ```
 
 4. Review the generated entry and edit it for users. Commit the version files and changelog:
 
    ```bash
    git add Cargo.toml Cargo.lock CHANGELOG.md
-   git commit -m "chore(release): prepare v0.5.5"
+   git commit -m "chore(release): prepare v0.5.6"
    git push origin main
-   git tag -a v0.5.5 -m "Release v0.5.5"
-   git push origin v0.5.5
+   git tag -a v0.5.6 -m "Release v0.5.6"
+   git push origin v0.5.6
    ```
 
 The release workflow extracts the matching CHANGELOG.md section, preserving edits. If no matching section exists,
@@ -207,9 +219,9 @@ Run the native build and helpers without creating a tag or contacting GitHub. Th
 
 ```bash
 cargo build --release --locked --target x86_64-unknown-linux-gnu
-python3 scripts/release.py package v0.5.4 x86_64-unknown-linux-gnu --output target/dist
-python3 scripts/release.py checksums v0.5.4 --directory target/dist --target x86_64-unknown-linux-gnu
-tar -tzf target/dist/ford-v0.5.4-x86_64-unknown-linux-gnu.tar.gz
+python3 scripts/release.py package v0.5.5 x86_64-unknown-linux-gnu --output target/dist
+python3 scripts/release.py checksums v0.5.5 --directory target/dist --target x86_64-unknown-linux-gnu
+tar -tzf target/dist/ford-v0.5.5-x86_64-unknown-linux-gnu.tar.gz
 python3 -m unittest discover -s scripts -p 'test_release.py' -v
 ```
 
